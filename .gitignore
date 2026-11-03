@@ -1,30 +1,14 @@
-# Environment & Secrets (Never commit secrets to git!)
-.env
-.env.*
-*.env
-*.env.*
-!.env.example
-!*.env.example
-
-# Backend
+# Temporary build artifacts & dependencies (NEVER commit these)
 backend/target/
-backend/.env
-backend/.env.*
-!backend/.env.example
-backend/data/
-backend/media/
-*.db
-*.db-shm
-*.db-wal
-*.log
-
-# Frontend
 frontend/node_modules/
 frontend/dist/
-frontend/.env
-frontend/.env.local
 .npm-cache/
 frontend/.npm-cache/
+
+# Temporary database locks & logs
+*.log
+*.db-shm
+*.db-wal
 
 # OS & IDE
 .DS_Store

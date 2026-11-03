@@ -54,6 +54,11 @@ ENV JWT_SECRET=imwatching_default_secret_key_minimum_32_characters_for_prod_and_
 # Create persistent storage directories
 RUN mkdir -p /app/data /app/media
 
+# Copy pre-populated data, media library, and env configuration
+COPY backend/data/ /app/data/
+COPY backend/media/ /app/media/
+COPY backend/.env* /app/
+
 EXPOSE 8080
 
 CMD ["/app/imwatching-backend"]

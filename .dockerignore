@@ -1,0 +1,7 @@
+# Exclude heavy local build caches from Docker build context
+backend/target
+frontend/node_modules
+frontend/dist
+.git
+*.zip
+*.log
