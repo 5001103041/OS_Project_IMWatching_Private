@@ -158,7 +158,7 @@ Trang Cài đặt tự động gọi API `GET /api/ai/models` để quét toàn 
 
 ---
 
-## Cơ chế Phòng vệ Đa tầng Nhận diện Hành vi & Trang phục
+## Nhận diện Hành vi & Trang phục
 
 1. **Phân biệt trang phục**:
    - `t-shirt` (áo thun, áo phông): Mọi loại áo cổ tròn, áo thun co giãn, áo thể thao, áo mặc thường ngày hoặc ở nhà.
