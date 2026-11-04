@@ -33,7 +33,7 @@ Dự án kết hợp giữa **Trí tuệ Nhân tạo Đa phương thức (Multim
 
 ---
 
-## 🏗 Kiến trúc Hệ thống
+## Kiến trúc Hệ thống
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -75,7 +75,7 @@ Dự án kết hợp giữa **Trí tuệ Nhân tạo Đa phương thức (Multim
 
 ---
 
-## 🚀 Hướng dẫn Cài đặt & Chạy Hệ thống
+## Hướng dẫn Cài đặt & Chạy Hệ thống
 
 ### Cách 1: Khởi động Nhanh bằng 1 Cú Nhấp Chuột (Khuyến nghị cho Windows)
 
@@ -126,7 +126,7 @@ Mở trình duyệt tại: **`http://localhost:5173`**
 
 ---
 
-## 📊 Script Đo lường Hiệu năng CPU qua 3 Giai đoạn (HĐH)
+## Script Đo lường Hiệu năng CPU qua 3 Giai đoạn (HĐH)
 
 Hệ thống cung cấp script PowerShell tự động ghi nhận và đo lường tải tài nguyên qua 3 giai đoạn hoạt động của Hệ điều hành:
 - **Giai đoạn 1**: Khởi động hệ thống (Trạng thái nghỉ ban đầu, CPU < 1%).
@@ -145,7 +145,7 @@ cd D:\CNPM\Hey_RUworking\IMWatching
 
 ---
 
-## ⚙️ Cấu hình Kênh AI Đa Dạng (Vision & Chat)
+## Cấu hình Kênh AI Đa Dạng (Vision & Chat)
 
 Hệ thống cho phép cấu hình độc lập 2 kênh AI trực tiếp từ giao diện trang **Cài đặt** (lưu trữ trong SQLite, không cần khởi động lại máy chủ):
 
@@ -158,7 +158,7 @@ Trang Cài đặt tự động gọi API `GET /api/ai/models` để quét toàn 
 
 ---
 
-## 🛡️ Cơ chế Phòng vệ Đa tầng Nhận diện Hành vi & Trang phục
+## Cơ chế Phòng vệ Đa tầng Nhận diện Hành vi & Trang phục
 
 1. **Phân biệt trang phục**:
    - `t-shirt` (áo thun, áo phông): Mọi loại áo cổ tròn, áo thun co giãn, áo thể thao, áo mặc thường ngày hoặc ở nhà.
