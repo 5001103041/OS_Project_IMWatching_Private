@@ -160,17 +160,17 @@ Trang Cài đặt tự động gọi API `GET /api/ai/models` để quét toàn 
 
 ## 🛡️ Cơ chế Phòng vệ Đa tầng Nhận diện Hành vi & Trang phục
 
-1. **Phân biệt chuẩn xác Áo sơ mi vs Áo thun**:
+1. **Phân biệt trang phục**:
    - `t-shirt` (áo thun, áo phông): Mọi loại áo cổ tròn, áo thun co giãn, áo thể thao, áo mặc thường ngày hoặc ở nhà.
    - `shirt` (áo sơ mi): Bắt buộc phải có cổ áo bẻ có cấu trúc và hàng cúc/khuy cài dọc chính giữa ngực.
-2. **Quy tắc An toàn Nghiêm ngặt**:
-   - Các hành vi sinh hoạt bình thường: `walking` (đi bộ), `gesturing` (ra hiệu), `talking` (nói chuyện), `standing` (đứng), `sitting` (ngồi), `studying` (học tập)... **tuyệt đối không bao giờ bị đánh dấu là nguy hiểm**.
+2. **Quy tắc Phân loại hành vi**:
+   - Các hành vi sinh hoạt bình thường: `walking` (đi bộ), `gesturing` (ra hiệu), `talking` (nói chuyện), `standing` (đứng), `sitting` (ngồi), `studying` (học tập)... ** là hành vi bình thường, không bị đánh dấu là nguy hiểm**.
    - Mức độ `dangerous` chỉ dành riêng cho các nguy cơ an ninh thực tế: `fighting` (đánh nhau), `school_violence` (bạo lực học đường), `assault` (hành hung), `weapon_use` (dùng vũ khí), `falling` (té ngã/tai nạn), `no_hands_driving` (lái xe buông tay), `robbery` (cướp giật).
-   - Thiết lập **phòng vệ 4 lớp**: Prompt Engine → Pipeline Ingestion Guard → SQL Stats Aggregator Filter → Frontend Chart Filter.
+   - Thiết lập ** 4 lớp**: Prompt Engine → Pipeline Ingestion Guard → SQL Stats Aggregator Filter → Frontend Chart Filter.
 
 ---
 
 ## 📖 Tài liệu Kỹ thuật Tham khảo
 
 - [`TECHNICAL_DOCS.md`](TECHNICAL_DOCS.md): Tài liệu kiến trúc phần mềm, cấu trúc dữ liệu, cơ sở dữ liệu SQLite và danh mục REST API đầy đủ.
-- [`OS_APPLICATION_REPORT.md`](OS_APPLICATION_REPORT.md): Báo cáo ứng dụng môn học Hệ điều hành (Chi tiết quản lý tiến trình, luồng, điều phối, tránh Deadlock và kiểm thử áp lực).
+- [`OS_APPLICATION_REPORT.md`](OS_APPLICATION_REPORT.md): Báo cáo ứng dụng môn học Hệ điều hành (Chi tiết quản lý tiến trình, luồng, điều phối, tránh Deadlock và kiểm thử).
