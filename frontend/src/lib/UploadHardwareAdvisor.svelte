@@ -13,6 +13,7 @@
   export let onUploadConfirmed: () => void;
   export let onCancel: () => void;
   export let onNavigateMonitor: (() => void) | undefined = undefined;
+  export let cancelLabel: string = 'Chọn video khác';
 
   interface HardwarePillarEvaluation {
     name: string;
@@ -324,7 +325,7 @@
       {/if}
 
       <button type="button" class="ghost-btn" on:click={onCancel} disabled={uploading}>
-        Chọn video khác
+        {cancelLabel}
       </button>
     </div>
   {/if}

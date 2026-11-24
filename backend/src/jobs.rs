@@ -95,6 +95,11 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
 
     // --- 2. transcode to .mp4 if source isn't .mp4 ---
     let final_path = if video.storage_path.ends_with(".mp4") {
+        state.os.record_skipped_phase(
+            "2.2",
+            "Giai đoạn 2.2: Chuyển mã nén video (ffmpeg)",
+            "Bỏ qua: video đầu vào đã ở định dạng .mp4",
+        );
         raw_path.clone()
     } else {
         let mp4_name = video
@@ -173,6 +178,7 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
 
     // --- 4. analyze each frame ---
     set_status(&state.db, video_id, "analyzing").await?;
+    let ai_phase_guard = state.os.begin_ai_analysis_phase(video_id);
     let fps = config.frame_fps.max(0.1);
     let frame_interval = 1.0 / fps;
     let mut behavior_counts: std::collections::HashMap<String, u32> =
@@ -206,12 +212,15 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
 
     // Motion detection: compare consecutive frames to tell "walking" (movement)
     // from "standing" (still) — a single static frame cannot distinguish them.
+    // Temporal merging: deterministic Rust state machine (`SegmentMerger`) groups
+    // consecutive frames sharing the same (behavior_name, severity, subject_signature).
     let mut prev_jpeg: Option<Vec<u8>> = None;
-    let mut current: Option<Segment> = None;
+    let mut merger = SegmentMerger::new();
 
     for (idx, frame_abs) in frame_paths.iter().enumerate() {
         if state.os.is_shutting_down() {
             tracing::warn!("pipeline[{}]: interrupted by OS shutdown signal at frame {}", video_id, idx + 1);
+            ai_phase_guard.finish(false);
             return Err(AppError::Internal("Pipeline interrupted by OS shutdown signal".into()));
         }
 
@@ -290,6 +299,8 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
                         .await
                         .ok(); // best-effort, don't fail pipeline
                 }
+
+                let mut frame_segments = Vec::with_capacity(verdict.behaviors.len());
                 for b in verdict.behaviors {
                     let mut behavior_name = b.behavior_name.trim().to_lowercase();
 
@@ -340,8 +351,8 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
                         b.subjects.first().map(|s| s.confidence).unwrap_or(0.0),
                     );
 
-                    let seg = Segment {
-                        behavior_name: behavior_name.clone(),
+                    frame_segments.push(Segment {
+                        behavior_name,
                         severity: severity.to_string(),
                         subjects: b.subjects.clone(),
                         confidence,
@@ -351,46 +362,20 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
                         end_ts,
                         frame_id: frame_id.clone(),
                         frame_rel: frame_rel.clone(),
-                    };
+                        frame_count: 1,
+                    });
+                }
 
-                    // Merge with the open segment if it's the same behavior AND
-                    // the same subjects (so two different people doing the same
-                    // action aren't collapsed into one event).
-                    if let Some(open) = current.as_mut() {
-                        let same_behavior = open.behavior_name == seg.behavior_name
-                            && open.severity == seg.severity;
-                        let same_subjects = subject_signature(&open.subjects)
-                            == subject_signature(&seg.subjects);
-                        if same_behavior && same_subjects {
-                            // Extend the time range.
-                            open.end_ts = end_ts;
-                            // Merge unseen subjects (e.g. a new person entered).
-                            for s in &seg.subjects {
-                                let known = open.subjects.iter().any(|o| {
-                                    o.gender == s.gender && o.clothing_color == s.clothing_color
-                                });
-                                if !known {
-                                    open.subjects.push(s.clone());
-                                }
-                            }
-                            // Keep the higher-confidence reason.
-                            if seg.confidence > open.confidence {
-                                open.confidence = seg.confidence;
-                                open.reason = seg.reason.clone();
-                            }
-                            continue;
-                        } else {
-                            let done = current.take().unwrap();
-                            insert_segment(state, video_id, &done, &mut behavior_counts).await?;
-                        }
-                    }
-                    current = Some(seg);
+                // Deterministic multi-track temporal merge: segments continuing on this
+                // frame extend their [start_ts, end_ts]; segments that stopped are flushed.
+                for done in merger.push_frame(frame_segments) {
+                    insert_segment(state, video_id, &done, &mut behavior_counts).await?;
                 }
             }
             AiOutcome::Failed => {
                 tracing::warn!("pipeline[{}]: AI failed on frame {idx}", video_id);
-                // Flush any open segment so a later behavior starts fresh.
-                if let Some(done) = current.take() {
+                // Flush any open segments so a later behavior starts fresh.
+                for done in merger.flush_all() {
                     insert_segment(state, video_id, &done, &mut behavior_counts).await?;
                 }
             }
@@ -415,10 +400,11 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
         }
     }
 
-    // Flush the final open segment.
-    if let Some(done) = current.take() {
+    // Flush all remaining open segments in chronological order.
+    for done in merger.flush_all() {
         insert_segment(state, video_id, &done, &mut behavior_counts).await?;
     }
+    ai_phase_guard.finish(true);
 
     // --- 5. compute dominant behavior, rename final file ---
     let dominant = behavior_counts
@@ -483,6 +469,113 @@ struct Segment {
     end_ts: f64,
     frame_id: String,
     frame_rel: String,
+    /// Số khung hình liên tiếp đã được gộp vào phân đoạn sự kiện này.
+    frame_count: u32,
+}
+
+type SegmentKey = (String, String, Vec<String>);
+
+/// Bộ gộp khung hình tất định (Deterministic Multi-Track Temporal Run-Length Merger).
+/// Gộp các khung hình liên tiếp có cùng khóa `(behavior_name, severity, subject_signature)`
+/// thành một phân đoạn sự kiện `[start_ts, end_ts]` duy nhất mà không phụ thuộc LLM,
+/// đồng thời hỗ trợ nhiều hành vi xảy ra song song trong cùng một khung hình mà không gây phân mảnh.
+struct SegmentMerger {
+    open: std::collections::HashMap<SegmentKey, Segment>,
+}
+
+impl SegmentMerger {
+    fn new() -> Self {
+        Self {
+            open: std::collections::HashMap::new(),
+        }
+    }
+
+    fn key_for(seg: &Segment) -> SegmentKey {
+        (
+            seg.behavior_name.clone(),
+            seg.severity.clone(),
+            subject_signature(&seg.subjects),
+        )
+    }
+
+    /// Đưa danh sách các hành vi phát hiện được ở khung hình hiện tại vào bộ gộp.
+    /// Trả về các phân đoạn đã kết thúc (không còn xuất hiện ở khung hình này), sắp xếp theo `start_ts`.
+    fn push_frame(&mut self, frame_segments: Vec<Segment>) -> Vec<Segment> {
+        let mut seen_keys = std::collections::HashSet::with_capacity(frame_segments.len());
+
+        // Gộp trước các mục trùng khóa trong cùng 1 khung hình (nếu LLM lặp nhãn)
+        let mut deduped: Vec<(SegmentKey, Segment)> = Vec::with_capacity(frame_segments.len());
+        for seg in frame_segments {
+            let key = Self::key_for(&seg);
+            if let Some((_, existing)) = deduped.iter_mut().find(|(k, _)| *k == key) {
+                if seg.confidence > existing.confidence {
+                    existing.confidence = seg.confidence;
+                    existing.reason = seg.reason;
+                }
+            } else {
+                seen_keys.insert(key.clone());
+                deduped.push((key, seg));
+            }
+        }
+
+        // Flush những phân đoạn đang mở nhưng không còn xuất hiện trong khung hình hiện tại
+        let ended_keys: Vec<SegmentKey> = self
+            .open
+            .keys()
+            .filter(|k| !seen_keys.contains(*k))
+            .cloned()
+            .collect();
+
+        let mut flushed = Vec::with_capacity(ended_keys.len());
+        for k in ended_keys {
+            if let Some(done) = self.open.remove(&k) {
+                flushed.push(done);
+            }
+        }
+
+        // Mở mới hoặc kéo dài [start_ts, end_ts] cho những phân đoạn tiếp diễn
+        for (key, seg) in deduped {
+            if let Some(open) = self.open.get_mut(&key) {
+                open.end_ts = seg.end_ts;
+                open.frame_count = open.frame_count.saturating_add(1);
+                for s in &seg.subjects {
+                    let known = open.subjects.iter().any(|o| {
+                        o.gender.trim().eq_ignore_ascii_case(s.gender.trim())
+                            && o.clothing_color
+                                .trim()
+                                .eq_ignore_ascii_case(s.clothing_color.trim())
+                    });
+                    if !known {
+                        open.subjects.push(s.clone());
+                    }
+                }
+                if seg.confidence > open.confidence {
+                    open.confidence = seg.confidence;
+                    open.reason = seg.reason;
+                }
+            } else {
+                self.open.insert(key, seg);
+            }
+        }
+
+        flushed.sort_by(|a, b| {
+            a.start_ts
+                .partial_cmp(&b.start_ts)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        flushed
+    }
+
+    /// Đẩy toàn bộ các phân đoạn còn đang mở ra ngoài (khi kết thúc video hoặc lỗi khung hình).
+    fn flush_all(&mut self) -> Vec<Segment> {
+        let mut flushed: Vec<Segment> = self.open.drain().map(|(_, v)| v).collect();
+        flushed.sort_by(|a, b| {
+            a.start_ts
+                .partial_cmp(&b.start_ts)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        flushed
+    }
 }
 
 /// Persist a merged segment as one detected_events row, then save any extended
@@ -591,7 +684,7 @@ async fn insert_segment(
         }
     }
 
-    *behavior_counts.entry(seg.behavior_name.clone()).or_insert(0) += 1;
+    *behavior_counts.entry(seg.behavior_name.clone()).or_insert(0) += seg.frame_count.max(1);
     Ok(())
 }
 
@@ -676,4 +769,125 @@ async fn mark_failed(db: &SqlitePool, video_id: &str, msg: &str) -> Result<(), A
         .execute(db)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::AiSubject;
+
+    fn make_subject(gender: &str, color: &str) -> AiSubject {
+        AiSubject {
+            gender: gender.to_string(),
+            clothing_color: color.to_string(),
+            confidence: 0.9,
+            ..Default::default()
+        }
+    }
+
+    fn make_seg(
+        behavior: &str,
+        severity: &str,
+        subjects: Vec<AiSubject>,
+        start: f64,
+        end: f64,
+        conf: f32,
+        reason: &str,
+    ) -> Segment {
+        Segment {
+            behavior_name: behavior.to_string(),
+            severity: severity.to_string(),
+            subjects,
+            confidence: conf,
+            interaction_type: None,
+            reason: reason.to_string(),
+            start_ts: start,
+            end_ts: end,
+            frame_id: format!("f_{start}"),
+            frame_rel: format!("frame_{start}.jpg"),
+            frame_count: 1,
+        }
+    }
+
+    #[test]
+    fn test_subject_signature_order_and_case_insensitive() {
+        let a = vec![make_subject("Male", "Black"), make_subject("female", "RED")];
+        let b = vec![make_subject("FEMALE", "red"), make_subject("male", "black")];
+        assert_eq!(subject_signature(&a), subject_signature(&b));
+        assert_eq!(subject_signature(&a), vec!["female|red", "male|black"]);
+    }
+
+    #[test]
+    fn test_segment_merger_merges_contiguous_and_preserves_parallel_tracks() {
+        let mut merger = SegmentMerger::new();
+        let person_a = vec![make_subject("male", "black")];
+        let person_b = vec![make_subject("female", "white")];
+
+        // Frame 0: person A sitting + person B walking concurrently
+        let f0 = merger.push_frame(vec![
+            make_seg("sitting", "normal", person_a.clone(), 0.0, 1.0, 0.80, "r0a"),
+            make_seg("walking", "normal", person_b.clone(), 0.0, 1.0, 0.75, "r0b"),
+        ]);
+        assert!(f0.is_empty());
+
+        // Frame 1: both continue (higher confidence for A)
+        let f1 = merger.push_frame(vec![
+            make_seg("sitting", "normal", person_a.clone(), 1.0, 2.0, 0.95, "r1a"),
+            make_seg("walking", "normal", person_b.clone(), 1.0, 2.0, 0.70, "r1b"),
+        ]);
+        assert!(f1.is_empty());
+
+        // Frame 2: person A still sitting, person B disappears -> B flushes cleanly, A stays open
+        let f2 = merger.push_frame(vec![make_seg(
+            "sitting",
+            "normal",
+            person_a.clone(),
+            2.0,
+            3.0,
+            0.85,
+            "r2a",
+        )]);
+        assert_eq!(f2.len(), 1);
+        assert_eq!(f2[0].behavior_name, "walking");
+        assert_eq!(f2[0].start_ts, 0.0);
+        assert_eq!(f2[0].end_ts, 2.0);
+        assert_eq!(f2[0].frame_count, 2);
+
+        // End of video: flush remaining segment A (merged across 3 frames, kept best reason r1a)
+        let rest = merger.flush_all();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].behavior_name, "sitting");
+        assert_eq!(rest[0].start_ts, 0.0);
+        assert_eq!(rest[0].end_ts, 3.0);
+        assert_eq!(rest[0].frame_count, 3);
+        assert_eq!(rest[0].reason, "r1a");
+    }
+
+    #[test]
+    fn test_segment_merger_separates_different_subjects_same_behavior() {
+        let mut merger = SegmentMerger::new();
+        let _ = merger.push_frame(vec![make_seg(
+            "walking",
+            "normal",
+            vec![make_subject("male", "blue")],
+            0.0,
+            1.0,
+            0.8,
+            "person 1",
+        )]);
+        let flushed = merger.push_frame(vec![make_seg(
+            "walking",
+            "normal",
+            vec![make_subject("female", "red")],
+            1.0,
+            2.0,
+            0.9,
+            "person 2",
+        )]);
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(flushed[0].reason, "person 1");
+        let rest = merger.flush_all();
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].reason, "person 2");
+    }
 }

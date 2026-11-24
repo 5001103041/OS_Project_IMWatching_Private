@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Script Kiem tra va Do luong Hieu nang CPU qua 3 Giai doan (Mon He dieu hanh)
     Du an: IMWatching - AI Video Behavior Analysis System
@@ -13,8 +13,8 @@
 param (
     [string]$BackendUrl = "http://localhost:8080",
     [string]$OutputFile = "benchmark_cpu_results.csv",
-    [int]$IntervalMs = 1000,
-    [int]$MaxSamples = 120
+    [int]$IntervalMs = 500,
+    [int]$MaxSamples = 180
 )
 
 Write-Host "======================================================================" -ForegroundColor Cyan
@@ -66,8 +66,8 @@ Write-Host "HUONG DAN: Hay de script nay chay, sau do vao Web (localhost:5173) t
 Write-Host "----------------------------------------------------------------------" -ForegroundColor Gray
 Write-Host ""
 
-# Khoi tao CSV
-$csvHeaders = "Timestamp,SampleIndex,PhaseStage,PhaseName,CpuWorkloadType,TotalSystemCpuPercent,BackendCpuPercent,MemoryMB,ThreadCount,ActiveChildCount,ActiveChildPids,ZombieCount"
+# Khoi tao CSV (bo sung ChildCpuPercent & AppTotalCpuPercent do truc tiep tu GetProcessTimes)
+$csvHeaders = "Timestamp,SampleIndex,PhaseStage,PhaseName,CpuWorkloadType,TotalSystemCpuPercent,BackendCpuPercent,ChildCpuPercent,AppTotalCpuPercent,MemoryMB,ThreadCount,ActiveChildCount,ActiveChildPids,ZombieCount"
 Set-Content -Path $OutputFile -Value $csvHeaders -Encoding UTF8
 
 $samples = @()
@@ -179,13 +179,27 @@ try {
             $cpuWorkloadType = "Trang thai nghi ban dau"
         }
 
-        # Do tong CPU toan he thong
-        $systemCpu = 0
+        # Do CPU toan he thong + cay tien trinh con truc tiep tu /api/system/hardware (Win32 GetSystemTimes + GetProcessTimes)
+        # Tranh goi Get-CimInstance Win32_Processor vi cham ~1s/lan lam bo sot tien trinh ngan nhu ffprobe/ffmpeg
+        $systemCpu = 0.0
+        $childCpu = 0.0
+        $appTotalCpu = $procCpuPercent
         try {
-            $cpuCounter = Get-CimInstance -ClassName Win32_Processor | Measure-Object -Property LoadPercentage -Average
-            $systemCpu = [Math]::Round($cpuCounter.Average, 1)
+            $hwMetrics = Invoke-RestMethod -Uri "$BackendUrl/api/system/hardware" -TimeoutSec 1 -ErrorAction Stop
+            if ($hwMetrics -and $hwMetrics.cpu) {
+                $systemCpu = [Math]::Round([double]$hwMetrics.cpu.global_usage_percent, 1)
+                if ($null -ne $hwMetrics.cpu.child_processes_usage_percent) {
+                    $childCpu = [Math]::Round([double]$hwMetrics.cpu.child_processes_usage_percent, 1)
+                }
+                if ($null -ne $hwMetrics.cpu.app_total_usage_percent) {
+                    $appTotalCpu = [Math]::Round([double]$hwMetrics.cpu.app_total_usage_percent, 1)
+                } else {
+                    $appTotalCpu = [Math]::Round($procCpuPercent + $childCpu, 1)
+                }
+            }
         } catch {
             $systemCpu = $procCpuPercent
+            $appTotalCpu = $procCpuPercent
         }
 
         # Luu vao danh sach mau
@@ -197,6 +211,8 @@ try {
             CpuWorkloadType      = $cpuWorkloadType
             TotalSystemCpu       = $systemCpu
             BackendCpu           = $procCpuPercent
+            ChildCpu             = $childCpu
+            AppTotalCpu          = $appTotalCpu
             MemoryMB             = $memMB
             ThreadCount          = $threads
             ActiveChildCount     = $activeChildCount
@@ -206,7 +222,7 @@ try {
         $samples += $sampleObj
 
         # Ghi vao CSV
-        $csvLine = "$timeStr,$sampleCount,$phaseStage,`"$phaseName`",`"$cpuWorkloadType`",$systemCpu,$procCpuPercent,$memMB,$threads,$activeChildCount,`"$activeChildPids`",$zombieCount"
+        $csvLine = "$timeStr,$sampleCount,$phaseStage,`"$phaseName`",`"$cpuWorkloadType`",$systemCpu,$procCpuPercent,$childCpu,$appTotalCpu,$memMB,$threads,$activeChildCount,`"$activeChildPids`",$zombieCount"
         Add-Content -Path $OutputFile -Value $csvLine -Encoding UTF8
 
         # In dashboard console theo mau tung Giai doan
@@ -218,7 +234,7 @@ try {
         }
 
         $childInfo = if ($activeChildCount -gt 0) { "Tien trinh con: $activeChildPids" } else { "Tien trinh con: 0 (Zombie=0)" }
-        Write-Host "[$timeStr] [#$sampleCount] [$phaseName] Backend CPU: $procCpuPercent% | Sys CPU: $systemCpu% | RAM: ${memMB}MB | Threads: $threads | $childInfo" -ForegroundColor $color
+        Write-Host "[$timeStr] [#$sampleCount] [$phaseName] App+Child CPU: $appTotalCpu% (Child: $childCpu%) | Sys CPU: $systemCpu% | RAM: ${memMB}MB | $childInfo" -ForegroundColor $color
 
         Start-Sleep -Milliseconds $IntervalMs
     }

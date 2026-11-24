@@ -21,6 +21,7 @@
   let selectedFile: File | Blob | null = null;
   let selectedFileName: string = '';
   let previewUrl: string | null = null;
+  let isRecordedVideo = false;
   let durationSecs = 0;
   let resolution = '1080p';
   let uploading = false;
@@ -36,6 +37,16 @@
   });
 
   onDestroy(() => {
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      try {
+        recorder.stop();
+      } catch {
+        // bỏ qua nếu MediaRecorder đã dừng
+      }
+    }
+    chunks = [];
     stopAllTracks();
     if (timerId) clearInterval(timerId);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -93,7 +104,10 @@
 
     recorder.onstop = () => {
       const blob = new Blob(chunks, { type: recorder?.mimeType || 'video/webm' });
+      // Giải phóng ngay mảng chunks tạm sau khi ghép xong Blob duy nhất trong RAM
+      chunks = [];
       selectedFile = blob;
+      isRecordedVideo = true;
       selectedFileName = `video_quay_${Date.now()}.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`;
       previewUrl = URL.createObjectURL(blob);
       resolution = '720p (Máy ảnh)';
@@ -144,6 +158,7 @@
 
   function handleSelectedFile(file: File) {
     discard();
+    isRecordedVideo = false;
     selectedFile = file;
     selectedFileName = file.name;
     previewUrl = URL.createObjectURL(file);
@@ -194,13 +209,25 @@
   }
 
   function discard() {
+    chunks = [];
     selectedFile = null;
     selectedFileName = '';
+    isRecordedVideo = false;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = null;
     durationSecs = 0;
     resolution = '1080p';
     if (hiddenFileInput) hiddenFileInput.value = '';
+  }
+
+  function downloadRecordedVideo() {
+    if (!previewUrl || !selectedFile) return;
+    const a = document.createElement('a');
+    a.href = previewUrl;
+    a.download = selectedFileName || `video_quay_${Date.now()}.webm`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
 
   function fmt(secs: number): string {
@@ -301,7 +328,22 @@
   {#if selectedFile && previewUrl}
     <div class="preview-section">
       <div class="preview-card">
-        <h4>Xem trước video đã chọn</h4>
+        <div class="preview-header">
+          <h4>{isRecordedVideo ? 'Xem trước bản ghi từ máy ảnh' : 'Xem trước video đã chọn'}</h4>
+          {#if isRecordedVideo}
+            <button type="button" class="download-local-btn" on:click={downloadRecordedVideo}>
+              Tải bản ghi về máy
+            </button>
+          {/if}
+        </div>
+        {#if isRecordedVideo}
+          <div class="ram-notice">
+            <strong>Bộ nhớ tạm (RAM trình duyệt):</strong> Video vừa quay hiện chỉ lưu tạm dưới dạng
+            <code>Blob URL</code> trong bộ nhớ tiến trình trình duyệt — chưa ghi xuống ổ đĩa và chưa
+            gửi lên máy chủ. Nếu bạn không bấm tải lên (hủy, đổi tab hoặc rời trang), trình duyệt sẽ
+            thu hồi (<code>revokeObjectURL</code>) và giải phóng hoàn toàn vùng nhớ này.
+          </div>
+        {/if}
         <div class="video-wrapper">
           <video src={previewUrl} controls class="preview-video">
             <track kind="captions" />
@@ -319,6 +361,7 @@
         onUploadConfirmed={upload}
         onCancel={discard}
         onNavigateMonitor={onNavigateMonitor}
+        cancelLabel={isRecordedVideo ? 'Hủy bản ghi & giải phóng RAM' : 'Chọn video khác'}
       />
     </div>
   {/if}
@@ -538,8 +581,57 @@
   }
 
   .preview-card h4 {
-    margin: 0 0 10px 0;
+    margin: 0;
     color: #f1f5f9;
+  }
+
+  .preview-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+
+  .download-local-btn {
+    background: #1e293b;
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+
+  .download-local-btn:hover {
+    background: rgba(56, 189, 248, 0.12);
+  }
+
+  .ram-notice {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-left: 3px solid #38bdf8;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    font-size: 0.82rem;
+    color: #cbd5e1;
+    line-height: 1.45;
+  }
+
+  .ram-notice strong {
+    color: #7dd3fc;
+  }
+
+  .ram-notice code {
+    background: rgba(15, 23, 42, 0.7);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #93c5fd;
+    font-size: 0.78rem;
   }
 
   .video-wrapper {

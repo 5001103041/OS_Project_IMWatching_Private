@@ -1,7 +1,7 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
-title IMWatching - Khởi động Hệ thống
+title IMWatching - Khoi dong He thong
 color 0A
 
 echo ======================================================================
@@ -13,14 +13,16 @@ REM 1. Lay duong dan thu muc goc chua file .bat
 set "ROOT_DIR=%~dp0"
 cd /d "%ROOT_DIR%"
 
+REM Cap nhat PATH moi nhat tu Registry (tranh loi sau khi vua chay INSTALL.bat)
+call :RefreshPath
+
 REM 2. Kiem tra Rust / Cargo
 echo [*] Dang kiem tra moi truong Rust (Cargo)...
 where cargo >nul 2>nul
 if %errorlevel% neq 0 (
     color 0C
     echo [LOI] Khong tim thay Rust / Cargo tren may tinh cua ban.
-    echo Vui long cai dat Rust tai: https://rustup.rs
-    echo Sau khi cai dat, vui long khoi dong lai Command Prompt hoac may tinh.
+    echo Vui long chay file INSTALL.bat truoc de cai dat moi truong.
     echo.
     pause
     exit /b 1
@@ -33,20 +35,20 @@ where npm >nul 2>nul
 if %errorlevel% neq 0 (
     color 0C
     echo [LOI] Khong tim thay Node.js / npm tren may tinh cua ban.
-    echo Vui long cai dat Node.js tai: https://nodejs.org
+    echo Vui long chay file INSTALL.bat truoc de cai dat moi truong.
     echo.
     pause
     exit /b 1
 )
 echo   -^> Node.js/npm: SAN SANG.
 
-REM 4. Kiem tra FFmpeg
+REM 4. Kiem tra FFmpeg & ffprobe
 echo [*] Dang kiem tra cong cu FFmpeg...
 where ffmpeg >nul 2>nul
 if %errorlevel% neq 0 (
-    echo   -^> [CANH BAO] Khong tim thay FFmpeg trong bien moi truong PATH.
-    echo      Tinh nang tach khung hinh video co the can FFmpeg de hoat dong.
-    echo      (Ban co the cai dat FFmpeg tai: https://ffmpeg.org/download.html)
+    echo   -^> [CANH BAO] Khong tim thay FFmpeg trong PATH.
+    echo      Tinh nang tach khung hinh video can FFmpeg de hoat dong.
+    echo      Hay chay lai INSTALL.bat de tu dong cai FFmpeg.
     echo.
 ) else (
     echo   -^> FFmpeg: SAN SANG.
@@ -74,14 +76,15 @@ if not exist "%ROOT_DIR%backend\.env" (
 REM Tao cac thu muc can thiet neu chua co
 if not exist "%ROOT_DIR%backend\data" mkdir "%ROOT_DIR%backend\data"
 if not exist "%ROOT_DIR%backend\media" mkdir "%ROOT_DIR%backend\media"
+if not exist "%ROOT_DIR%backend\media\videos" mkdir "%ROOT_DIR%backend\media\videos"
 
-REM 6. Kiem tra node_modules cua Frontend (tu dong cai neu nguoi khac moi tai ve)
+REM 6. Kiem tra node_modules cua Frontend (tu dong cai neu chua co)
 if not exist "%ROOT_DIR%frontend\node_modules" (
     echo.
     echo [*] Phat hien Frontend chua co thu vien node_modules.
     echo [*] Dang tu dong chay 'npm install' cho Frontend, vui long cho trong giay lat...
     cd /d "%ROOT_DIR%frontend"
-    call npm install
+    call npm install --no-audit --no-fund
     if %errorlevel% neq 0 (
         color 0C
         echo [LOI] Khong the cai dat thu vien Frontend qua npm install.
@@ -98,23 +101,23 @@ echo   DANG KHOI CHAY DONG THOI BACKEND VA FRONTEND...
 echo ======================================================================
 echo.
 
-REM 7. Khoi dong Backend trong cua so rieng
+REM 7. Khoi dong Backend trong cua so rieng (dung /D de ho tro duong dan co dau cach)
 echo [*] Dang khoi dong Backend Server tai port 8080...
-start "IMWatching - Backend (Port 8080)" cmd /k "cd /d "%ROOT_DIR%backend" && cargo run"
+start "IMWatching - Backend (Port 8080)" /D "%ROOT_DIR%backend" cmd /k cargo run
 
 REM Cho 3 giay de Backend khoi tao DB va lang nghe port
 timeout /t 3 /nobreak >nul
 
 REM 8. Khoi dong Frontend trong cua so rieng
 echo [*] Dang khoi dong Frontend Web Server tai port 5173...
-start "IMWatching - Frontend (Port 5173)" cmd /k "cd /d "%ROOT_DIR%frontend" && npm run dev"
+start "IMWatching - Frontend (Port 5173)" /D "%ROOT_DIR%frontend" cmd /k npm run dev
 
 REM Cho 2 giay de Vite san sang
 timeout /t 2 /nobreak >nul
 
 REM 9. Tu dong mo trinh duyet Web
 echo [*] Dang tu dong mo trinh duyet web...
-start http://localhost:5173
+start "" "http://localhost:5173"
 
 echo.
 echo ======================================================================
@@ -125,7 +128,24 @@ echo   - Backend REST API:     http://localhost:8080
 echo   - API Telemetry HDH:    http://localhost:8080/api/os/metrics
 echo.
 echo   Luu y: Vui long giu 2 cua so Backend va Frontend mo trong khi su dung.
-echo   De tat he thong, ban co the chay file STOP.bat hoac tat cac cua so.
+echo          Neu day la lan dau chay va chua chay INSTALL.bat, Backend se
+echo          mat them vai phut de bien dich truoc khi mo trang web.
+echo          De tat he thong, hay dong 2 cua so Backend va Frontend.
 echo ======================================================================
 echo.
 pause
+exit /b 0
+
+:RefreshPath
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$m=[Environment]::GetEnvironmentVariable('Path','Machine'); $u=[Environment]::GetEnvironmentVariable('Path','User'); [string]::Join(';', [System.Linq.Enumerable]::Distinct([string[]](($m+';'+$u+';'+$env:PATH).Split(';', [System.StringSplitOptions]::RemoveEmptyEntries))))" 2^>nul`) do (
+    set "PATH=%%P"
+)
+if exist "%USERPROFILE%\.cargo\bin" set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+if exist "%ProgramFiles%\nodejs" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+if exist "%LOCALAPPDATA%\Microsoft\WinGet\Links" set "PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;%PATH%"
+for /d %%D in ("%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*") do (
+    for /d %%B in ("%%D\ffmpeg-*") do (
+        if exist "%%B\bin\ffmpeg.exe" set "PATH=%%B\bin;%PATH%"
+    )
+)
+exit /b 0

@@ -11,20 +11,25 @@
 //! 3. Thuật toán **Hardware Readiness & Bottleneck Advisor**: Đánh giá cấu hình máy tính
 //!    và card mạng so với kích thước video tải lên, đưa ra khuyến nghị nâng cấp phần cứng thực tế.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
-/// Số lượng mẫu lịch sử tối đa để vẽ biểu đồ sóng thời gian thực (60 giây gần nhất).
-const MAX_METRIC_SAMPLES: usize = 60;
+/// Số lượng mẫu lịch sử tối đa để vẽ biểu đồ sóng thời gian thực (120 mẫu x 500ms ≈ 60 giây).
+const MAX_METRIC_SAMPLES: usize = 120;
 
 // ─── Win32 API FFI Definitions (Không cần thư viện ngoài, liên kết trực tiếp kernel32) ───
 
 #[cfg(windows)]
 mod win32 {
+    use std::ffi::c_void;
+
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
     #[repr(C)]
-    #[derive(Debug, Copy, Clone)]
+    #[derive(Debug, Copy, Clone, Default)]
     pub struct FILETIME {
         pub dw_low_date_time: u32,
         pub dw_high_date_time: u32,
@@ -58,6 +63,21 @@ mod win32 {
             lp_kernel_time: *mut FILETIME,
             lp_user_time: *mut FILETIME,
         ) -> i32;
+        pub fn GetSystemTimeAsFileTime(lp_system_time_as_file_time: *mut FILETIME);
+        pub fn GetCurrentProcess() -> *mut c_void;
+        pub fn OpenProcess(
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            dw_process_id: u32,
+        ) -> *mut c_void;
+        pub fn GetProcessTimes(
+            h_process: *mut c_void,
+            lp_creation_time: *mut FILETIME,
+            lp_exit_time: *mut FILETIME,
+            lp_kernel_time: *mut FILETIME,
+            lp_user_time: *mut FILETIME,
+        ) -> i32;
+        pub fn CloseHandle(h_object: *mut c_void) -> i32;
         pub fn GetTickCount64() -> u64;
         pub fn GetDiskFreeSpaceExW(
             lp_directory_name: *const u16,
@@ -117,7 +137,12 @@ pub struct CpuHardwareInfo {
     pub logical_cores: usize,
     pub physical_cores: usize,
     pub global_usage_percent: f64,
+    /// CPU thực của tiến trình cha `imwatching-backend` (đo bằng `GetProcessTimes`).
     pub backend_process_usage_percent: f64,
+    /// Tổng CPU thực của các tiến trình con đang chạy (`ffprobe` / `ffmpeg`).
+    pub child_processes_usage_percent: f64,
+    /// Tổng CPU của toàn bộ cây tiến trình ứng dụng (`backend + children`).
+    pub app_total_usage_percent: f64,
 }
 
 /// Thông tin bộ nhớ RAM & Swap (Memory Telemetry)
@@ -176,14 +201,21 @@ pub struct NetworkCardInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HardwareMetricSample {
     pub timestamp_unix_secs: u64,
+    pub timestamp_unix_ms: u64,
     pub time_label: String,
     pub cpu_percent: f64,
     pub backend_cpu_percent: f64,
+    pub child_cpu_percent: f64,
+    pub app_cpu_percent: f64,
     pub ram_percent: f64,
     pub ram_used_mb: f64,
     pub disk_percent: f64,
     pub network_rx_mb_s: f64,
     pub network_tx_mb_s: f64,
+    pub phase_stage: u8,
+    pub phase_sub_stage: String,
+    pub phase_label: String,
+    pub active_program: Option<String>,
 }
 
 /// Báo cáo toàn diện phần cứng & hệ thống trả về cho Web
@@ -230,6 +262,8 @@ struct CpuSampleState {
     prev_kernel: u64,
     prev_user: u64,
     last_sampled: Instant,
+    prev_backend_cpu_100ns: Option<(u64, Instant)>,
+    child_prev_cpu_100ns: HashMap<u32, (u64, Instant)>,
 }
 
 #[allow(dead_code)]
@@ -242,6 +276,9 @@ struct NetworkSampleState {
 struct HardwareMonitorState {
     cpu_state: Option<CpuSampleState>,
     network_state: Option<NetworkSampleState>,
+    cached_disks: Option<Vec<DiskPartitionInfo>>,
+    cached_network: Option<NetworkCardInfo>,
+    last_slow_refresh: Instant,
     history: VecDeque<HardwareMetricSample>,
     last_report: Option<HardwareTelemetryReport>,
     last_report_time: Instant,
@@ -249,6 +286,7 @@ struct HardwareMonitorState {
 
 pub struct HardwareMonitor {
     state: Mutex<HardwareMonitorState>,
+    sampler_started: AtomicBool,
 }
 
 static GLOBAL_MONITOR: OnceLock<Arc<HardwareMonitor>> = OnceLock::new();
@@ -260,54 +298,213 @@ pub fn global_hardware_monitor() -> Arc<HardwareMonitor> {
                 state: Mutex::new(HardwareMonitorState {
                     cpu_state: None,
                     network_state: None,
+                    cached_disks: None,
+                    cached_network: None,
+                    last_slow_refresh: Instant::now() - Duration::from_secs(10),
                     history: VecDeque::with_capacity(MAX_METRIC_SAMPLES),
                     last_report: None,
                     last_report_time: Instant::now() - Duration::from_secs(10),
                 }),
+                sampler_started: AtomicBool::new(false),
             })
         })
         .clone()
 }
 
 impl HardwareMonitor {
-    /// Lấy báo cáo phần cứng thời gian thực. Được cache nhẹ 500ms để tránh gọi Kernel API quá dày.
-    pub fn get_telemetry(&self) -> HardwareTelemetryReport {
+    /// Khởi chạy bộ lấy mẫu nền định kỳ mỗi 500ms ngay khi máy chủ khởi động.
+    /// Đảm bảo lịch sử CPU/RAM và các xung tiến trình con (`ffprobe`/`ffmpeg`) luôn được
+    /// ghi nhận liên tục kể cả khi người dùng đang đứng ở trang Upload/VideoPlayer trước khi mở Chế độ kỹ thuật.
+    pub fn start_background_sampler(self: &Arc<Self>) {
+        if self.sampler_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let monitor = self.clone();
+        tokio::spawn(async move {
+            // Lấy mẫu nền ban đầu ngay lập tức (Giai đoạn 1: Khởi động)
+            let mon_init = monitor.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                mon_init.sample_background_tick();
+            })
+            .await;
+
+            let mut ticker = tokio::time::interval(Duration::from_millis(500));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticker.tick().await;
+                if crate::os_runtime::global().is_shutting_down() {
+                    break;
+                }
+                let mon = monitor.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    mon.sample_background_tick();
+                })
+                .await;
+            }
+        });
+    }
+
+    fn sample_background_tick(&self) {
+        let os_rt = crate::os_runtime::global();
+        let active_children = os_rt.active_child_pids();
+        let (phase_stage, sub_stage, phase_label, active_program) = os_rt.current_phase_tag();
+
+        let app_cpu_peak = {
+            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let now = Instant::now();
+            let report = self.collect_fresh_telemetry(
+                &mut guard,
+                &active_children,
+                phase_stage,
+                sub_stage,
+                phase_label,
+                active_program,
+                None,
+                false,
+            );
+            let peak = report.cpu.app_total_usage_percent;
+            guard.last_report = Some(report);
+            guard.last_report_time = now;
+            peak
+        };
+
+        os_rt.update_active_phase_peak_cpu(app_cpu_peak);
+    }
+
+    /// Ghi nhận tức thì một mẫu xung tiến trình (ví dụ ngay khi `ffprobe` hoặc `ffmpeg` kết thúc)
+    /// để các tiến trình chạy rất nhanh (50ms - 300ms) không bao giờ bị lọt qua chu kỳ lấy mẫu định kỳ.
+    pub fn record_phase_sample(
+        &self,
+        phase_stage: u8,
+        sub_stage: &str,
+        phase_label: &str,
+        active_program: Option<String>,
+        child_cpu_override: f64,
+    ) {
+        let active_children = crate::os_runtime::global().active_child_pids();
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
+        let report = self.collect_fresh_telemetry(
+            &mut guard,
+            &active_children,
+            phase_stage,
+            sub_stage,
+            phase_label,
+            active_program,
+            Some(child_cpu_override),
+            false,
+        );
+        guard.last_report = Some(report);
+        guard.last_report_time = now;
+    }
 
-        if let Some(ref report) = guard.last_report {
-            if now.duration_since(guard.last_report_time) < Duration::from_millis(500) {
-                return report.clone();
+    /// Lấy báo cáo phần cứng thời gian thực. Tận dụng dữ liệu mới nhất từ bộ lấy mẫu nền (cache 400ms).
+    pub fn get_telemetry(&self) -> HardwareTelemetryReport {
+        {
+            let guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(ref report) = guard.last_report {
+                if Instant::now().duration_since(guard.last_report_time) < Duration::from_millis(400)
+                {
+                    return report.clone();
+                }
             }
         }
 
-        let report = self.collect_fresh_telemetry(&mut guard);
+        let os_rt = crate::os_runtime::global();
+        let active_children = os_rt.active_child_pids();
+        let (phase_stage, sub_stage, phase_label, active_program) = os_rt.current_phase_tag();
+
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let now = Instant::now();
+        let report = self.collect_fresh_telemetry(
+            &mut guard,
+            &active_children,
+            phase_stage,
+            sub_stage,
+            phase_label,
+            active_program,
+            None,
+            true,
+        );
         guard.last_report = Some(report.clone());
         guard.last_report_time = now;
         report
     }
 
-    fn collect_fresh_telemetry(&self, state: &mut HardwareMonitorState) -> HardwareTelemetryReport {
-        let cpu = read_cpu_info(&mut state.cpu_state);
+    #[allow(clippy::too_many_arguments)]
+    fn collect_fresh_telemetry(
+        &self,
+        state: &mut HardwareMonitorState,
+        active_children: &[(u32, String)],
+        phase_stage: u8,
+        phase_sub_stage: &str,
+        phase_label: &str,
+        active_program: Option<String>,
+        child_cpu_override: Option<f64>,
+        force_slow_refresh: bool,
+    ) -> HardwareTelemetryReport {
+        let mut cpu = read_cpu_info(&mut state.cpu_state, active_children);
+        if let Some(ov) = child_cpu_override {
+            let ov_clean = (ov.clamp(0.0, 100.0) * 10.0).round() / 10.0;
+            if ov_clean > cpu.child_processes_usage_percent {
+                cpu.child_processes_usage_percent = ov_clean;
+                cpu.app_total_usage_percent =
+                    ((cpu.backend_process_usage_percent + cpu.child_processes_usage_percent)
+                        .clamp(0.0, 100.0)
+                        * 10.0)
+                        .round()
+                        / 10.0;
+                // Đảm bảo CPU tổng hệ thống không thấp hơn CPU đo thực của chính cây tiến trình
+                if cpu.app_total_usage_percent > cpu.global_usage_percent {
+                    cpu.global_usage_percent = cpu.app_total_usage_percent;
+                }
+            }
+        }
+
         let ram = read_ram_info();
-        let disks = read_disks_info();
         let os = read_os_info();
-        let network = read_network_info(&mut state.network_state);
+
+        // Làm mới thông tin ổ đĩa & card mạng tối đa 2 giây/lần để tránh gọi `netstat -e` mỗi 500ms
+        let now = Instant::now();
+        let need_slow_refresh = state.cached_disks.is_none()
+            || state.cached_network.is_none()
+            || force_slow_refresh
+            || now.duration_since(state.last_slow_refresh) >= Duration::from_secs(2);
+
+        if need_slow_refresh {
+            state.cached_disks = Some(read_disks_info());
+            state.cached_network = Some(read_network_info(&mut state.network_state));
+            state.last_slow_refresh = now;
+        }
+
+        let disks = state.cached_disks.clone().unwrap_or_default();
+        let network = state
+            .cached_network
+            .clone()
+            .unwrap_or_else(|| read_network_info(&mut state.network_state));
 
         let primary_disk_pct = disks.first().map(|d| d.used_percent).unwrap_or(0.0);
+        let dur_since_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+
         let sample = HardwareMetricSample {
-            timestamp_unix_secs: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
+            timestamp_unix_secs: dur_since_epoch.as_secs(),
+            timestamp_unix_ms: dur_since_epoch.as_millis() as u64,
             time_label: chrono::Local::now().format("%H:%M:%S").to_string(),
             cpu_percent: cpu.global_usage_percent,
             backend_cpu_percent: cpu.backend_process_usage_percent,
+            child_cpu_percent: cpu.child_processes_usage_percent,
+            app_cpu_percent: cpu.app_total_usage_percent,
             ram_percent: ram.used_percent,
-            ram_used_mb: ram.used_bytes as f64 / 1_048_576.0,
+            ram_used_mb: (ram.used_bytes as f64 / 1_048_576.0 * 10.0).round() / 10.0,
             disk_percent: primary_disk_pct,
             network_rx_mb_s: network.rx_mb_per_sec,
             network_tx_mb_s: network.tx_mb_per_sec,
+            phase_stage,
+            phase_sub_stage: phase_sub_stage.to_string(),
+            phase_label: phase_label.to_string(),
+            active_program,
         };
 
         if state.history.len() >= MAX_METRIC_SAMPLES {
@@ -530,25 +727,86 @@ impl HardwareMonitor {
 // ─── Native Hardware Readers ────────────────────────────────────────────────
 
 #[cfg(windows)]
-fn read_cpu_info(sample_state: &mut Option<CpuSampleState>) -> CpuHardwareInfo {
+fn read_current_process_cpu_100ns() -> Option<u64> {
+    use win32::*;
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok != 0 {
+        Some(kernel.to_u64().saturating_add(user.to_u64()))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn read_child_process_times_100ns(pid: u32) -> Option<(u64, u64)> {
+    use win32::*;
+    if pid == 0 {
+        return None;
+    }
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    let ok = unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok != 0 {
+        Some((creation.to_u64(), kernel.to_u64().saturating_add(user.to_u64())))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn read_cpu_info(
+    sample_state: &mut Option<CpuSampleState>,
+    active_children: &[(u32, String)],
+) -> CpuHardwareInfo {
     use win32::*;
 
     let model_name = read_windows_cpu_brand();
-    let logical_cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let logical_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .max(1);
     let physical_cores = (logical_cores / 2).max(1);
 
-    let mut idle = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
-    let mut kernel = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
-    let mut user = FILETIME { dw_low_date_time: 0, dw_high_date_time: 0 };
+    let mut idle = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
 
     let success = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
     let mut global_pct = 0.0;
+    let mut backend_pct = 0.0;
+    let mut child_pct = 0.0;
+
+    let now = Instant::now();
+    let curr_backend_cpu = read_current_process_cpu_100ns();
+    let mut now_ft = FILETIME::default();
+    unsafe { GetSystemTimeAsFileTime(&mut now_ft) };
+    let now_filetime_100ns = now_ft.to_u64();
 
     if success != 0 {
         let current_idle = idle.to_u64();
         let current_kernel = kernel.to_u64();
         let current_user = user.to_u64();
-        let now = Instant::now();
 
         if let Some(prev) = sample_state {
             let idle_delta = current_idle.saturating_sub(prev.prev_idle);
@@ -557,22 +815,80 @@ fn read_cpu_info(sample_state: &mut Option<CpuSampleState>) -> CpuHardwareInfo {
             let total_system = kernel_delta + user_delta;
 
             if total_system > 0 {
-                let usage = (total_system.saturating_sub(idle_delta) as f64) / (total_system as f64);
+                let usage =
+                    (total_system.saturating_sub(idle_delta) as f64) / (total_system as f64);
                 global_pct = (usage * 100.0).clamp(0.0, 100.0);
             }
             prev.prev_idle = current_idle;
             prev.prev_kernel = current_kernel;
             prev.prev_user = current_user;
             prev.last_sampled = now;
+
+            // 1. Đo CPU thực của tiến trình cha `imwatching-backend` bằng GetProcessTimes()
+            if let Some(curr_cpu_100ns) = curr_backend_cpu {
+                if let Some((prev_cpu_100ns, prev_t)) = prev.prev_backend_cpu_100ns {
+                    let wall_100ns = now.duration_since(prev_t).as_secs_f64() * 10_000_000.0;
+                    if wall_100ns > 10_000.0 {
+                        let delta_cpu = curr_cpu_100ns.saturating_sub(prev_cpu_100ns) as f64;
+                        backend_pct = (delta_cpu / (wall_100ns * logical_cores as f64) * 100.0)
+                            .clamp(0.0, 100.0);
+                    }
+                }
+                prev.prev_backend_cpu_100ns = Some((curr_cpu_100ns, now));
+            }
+
+            // 2. Đo CPU thực của các tiến trình con đang chạy (`ffprobe`, `ffmpeg`) bằng GetProcessTimes()
+            let active_pid_set: Vec<u32> = active_children.iter().map(|(pid, _)| *pid).collect();
+            prev.child_prev_cpu_100ns
+                .retain(|pid, _| active_pid_set.contains(pid));
+
+            for &(pid, _) in active_children {
+                if let Some((creation_100ns, curr_cpu_100ns)) = read_child_process_times_100ns(pid)
+                {
+                    let pid_pct = if let Some(&(prev_cpu_100ns, prev_t)) =
+                        prev.child_prev_cpu_100ns.get(&pid)
+                    {
+                        let wall_100ns = now.duration_since(prev_t).as_secs_f64() * 10_000_000.0;
+                        if wall_100ns > 10_000.0 {
+                            let delta_cpu = curr_cpu_100ns.saturating_sub(prev_cpu_100ns) as f64;
+                            (delta_cpu / (wall_100ns * logical_cores as f64) * 100.0)
+                                .clamp(0.0, 100.0)
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        // Lần đầu bắt gặp tiến trình con mới sinh: tính ngay CPU trung bình kể từ CreationTime
+                        let wall_100ns = now_filetime_100ns.saturating_sub(creation_100ns) as f64;
+                        if wall_100ns > 10_000.0 {
+                            (curr_cpu_100ns as f64 / (wall_100ns * logical_cores as f64) * 100.0)
+                                .clamp(0.0, 100.0)
+                        } else {
+                            0.0
+                        }
+                    };
+                    child_pct += pid_pct;
+                    prev.child_prev_cpu_100ns
+                        .insert(pid, (curr_cpu_100ns, now));
+                }
+            }
+            child_pct = child_pct.clamp(0.0, 100.0);
         } else {
             *sample_state = Some(CpuSampleState {
                 prev_idle: current_idle,
                 prev_kernel: current_kernel,
                 prev_user: current_user,
                 last_sampled: now,
+                prev_backend_cpu_100ns: curr_backend_cpu.map(|c| (c, now)),
+                child_prev_cpu_100ns: HashMap::new(),
             });
-            global_pct = 2.5; // Điểm khởi đầu gần đúng
+            global_pct = 1.0;
+            backend_pct = 0.2;
         }
+    }
+
+    let app_total = (backend_pct + child_pct).clamp(0.0, 100.0);
+    if app_total > global_pct {
+        global_pct = app_total;
     }
 
     CpuHardwareInfo {
@@ -580,46 +896,61 @@ fn read_cpu_info(sample_state: &mut Option<CpuSampleState>) -> CpuHardwareInfo {
         logical_cores,
         physical_cores,
         global_usage_percent: (global_pct * 10.0).round() / 10.0,
-        backend_process_usage_percent: ((global_pct * 0.35).max(0.1) * 10.0).round() / 10.0,
+        backend_process_usage_percent: (backend_pct * 10.0).round() / 10.0,
+        child_processes_usage_percent: (child_pct * 10.0).round() / 10.0,
+        app_total_usage_percent: (app_total * 10.0).round() / 10.0,
     }
 }
 
 #[cfg(not(windows))]
-fn read_cpu_info(_sample_state: &mut Option<CpuSampleState>) -> CpuHardwareInfo {
+fn read_cpu_info(
+    _sample_state: &mut Option<CpuSampleState>,
+    _active_children: &[(u32, String)],
+) -> CpuHardwareInfo {
     CpuHardwareInfo {
         model_name: "Generic Unix CPU".to_string(),
         logical_cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
         physical_cores: 4,
         global_usage_percent: 5.0,
-        backend_process_usage_percent: 1.0,
+        backend_process_usage_percent: 0.5,
+        child_processes_usage_percent: 0.0,
+        app_total_usage_percent: 0.5,
     }
 }
 
 fn read_windows_cpu_brand() -> String {
-    // 1. Thử đọc từ biến môi trường của Windows trước
-    if let Ok(id) = std::env::var("PROCESSOR_IDENTIFIER") {
-        if id.contains("Intel") || id.contains("AMD") {
-            // Đọc thêm tên thân thiện từ Registry bằng lệnh reg query cực nhẹ
-            if let Ok(output) = std::process::Command::new("reg")
-                .args(["query", "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "/v", "ProcessorNameString"])
-                .output()
-            {
-                let s = String::from_utf8_lossy(&output.stdout);
-                for line in s.lines() {
-                    if line.contains("ProcessorNameString") {
-                        if let Some((_, val)) = line.split_once("REG_SZ") {
-                            let clean = val.trim();
-                            if !clean.is_empty() {
-                                return clean.to_string();
+    static CACHED_CPU_BRAND: OnceLock<String> = OnceLock::new();
+    CACHED_CPU_BRAND
+        .get_or_init(|| {
+            if let Ok(id) = std::env::var("PROCESSOR_IDENTIFIER") {
+                if id.contains("Intel") || id.contains("AMD") {
+                    if let Ok(output) = std::process::Command::new("reg")
+                        .args([
+                            "query",
+                            "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+                            "/v",
+                            "ProcessorNameString",
+                        ])
+                        .output()
+                    {
+                        let s = String::from_utf8_lossy(&output.stdout);
+                        for line in s.lines() {
+                            if line.contains("ProcessorNameString") {
+                                if let Some((_, val)) = line.split_once("REG_SZ") {
+                                    let clean = val.trim();
+                                    if !clean.is_empty() {
+                                        return clean.to_string();
+                                    }
+                                }
                             }
                         }
                     }
+                    return id;
                 }
             }
-            return id;
-        }
-    }
-    "12th Gen Intel(R) Core(TM) i5-1235U".to_string()
+            "12th Gen Intel(R) Core(TM) i5-1235U".to_string()
+        })
+        .clone()
 }
 
 #[cfg(windows)]
@@ -776,54 +1107,61 @@ fn read_disks_info() -> Vec<DiskPartitionInfo> {
 
 #[cfg(windows)]
 fn read_windows_os_version() -> (String, String, String) {
-    let mut product_name = "Microsoft Windows 11".to_string();
-    let mut display_version = "".to_string();
-    let mut build_number = "".to_string();
+    static CACHED_OS_VERSION: OnceLock<(String, String, String)> = OnceLock::new();
+    CACHED_OS_VERSION
+        .get_or_init(|| {
+            let mut product_name = "Microsoft Windows 11".to_string();
+            let mut display_version = "".to_string();
+            let mut build_number = "".to_string();
 
-    if let Ok(output) = std::process::Command::new("reg")
-        .args(["query", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"])
-        .output()
-    {
-        let s = String::from_utf8_lossy(&output.stdout);
-        for line in s.lines() {
-            let line = line.trim();
-            if line.starts_with("ProductName") {
-                if let Some((_, val)) = line.split_once("REG_SZ") {
-                    product_name = val.trim().to_string();
-                }
-            } else if line.starts_with("DisplayVersion") {
-                if let Some((_, val)) = line.split_once("REG_SZ") {
-                    display_version = val.trim().to_string();
-                }
-            } else if line.starts_with("CurrentBuildNumber") {
-                if let Some((_, val)) = line.split_once("REG_SZ") {
-                    build_number = val.trim().to_string();
+            if let Ok(output) = std::process::Command::new("reg")
+                .args([
+                    "query",
+                    "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                ])
+                .output()
+            {
+                let s = String::from_utf8_lossy(&output.stdout);
+                for line in s.lines() {
+                    let line = line.trim();
+                    if line.starts_with("ProductName") {
+                        if let Some((_, val)) = line.split_once("REG_SZ") {
+                            product_name = val.trim().to_string();
+                        }
+                    } else if line.starts_with("DisplayVersion") {
+                        if let Some((_, val)) = line.split_once("REG_SZ") {
+                            display_version = val.trim().to_string();
+                        }
+                    } else if line.starts_with("CurrentBuildNumber") {
+                        if let Some((_, val)) = line.split_once("REG_SZ") {
+                            build_number = val.trim().to_string();
+                        }
+                    }
                 }
             }
-        }
-    }
 
-    let build_num = build_number.parse::<u32>().unwrap_or(0);
-    // Trên Windows 11, ProductName trong Registry đôi khi vẫn hiển thị 'Windows 10' nhưng Build >= 22000
-    let clean_product = if build_num >= 22000 && product_name.contains("Windows 10") {
-        product_name.replace("Windows 10", "Windows 11")
-    } else {
-        product_name
-    };
+            let build_num = build_number.parse::<u32>().unwrap_or(0);
+            let clean_product = if build_num >= 22000 && product_name.contains("Windows 10") {
+                product_name.replace("Windows 10", "Windows 11")
+            } else {
+                product_name
+            };
 
-    let os_name = clean_product.clone();
-    let os_version = if !display_version.is_empty() {
-        format!("{} (Phiên bản {})", clean_product, display_version)
-    } else {
-        clean_product
-    };
-    let kernel_build = if !build_number.is_empty() {
-        format!("NT 10.0.{} (Win32 Kernel API)", build_number)
-    } else {
-        "NT 10.0 (Win32 Kernel API)".to_string()
-    };
+            let os_name = clean_product.clone();
+            let os_version = if !display_version.is_empty() {
+                format!("{} (Phiên bản {})", clean_product, display_version)
+            } else {
+                clean_product
+            };
+            let kernel_build = if !build_number.is_empty() {
+                format!("NT 10.0.{} (Win32 Kernel API)", build_number)
+            } else {
+                "NT 10.0 (Win32 Kernel API)".to_string()
+            };
 
-    (os_name, os_version, kernel_build)
+            (os_name, os_version, kernel_build)
+        })
+        .clone()
 }
 
 fn read_os_info() -> OsSystemInfo {

@@ -51,6 +51,8 @@ async fn main() -> anyhow::Result<()> {
     tokio::fs::create_dir_all(&config.media_dir).await.ok();
 
     let app_state = Arc::new(AppState::new(config.clone(), pool));
+    // Khởi chạy bộ lấy mẫu phần cứng nền mỗi 500ms ngay từ Giai đoạn 1 (Khởi động)
+    hardware_monitor::global_hardware_monitor().start_background_sampler();
     let os_snap = app_state.os.snapshot();
     tracing::info!(
         "OS Worker Pool initialized: max_pipelines={}, max_subprocesses={}, cpu_cores={}",

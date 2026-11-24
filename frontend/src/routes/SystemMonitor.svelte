@@ -14,6 +14,8 @@
     physical_cores: number;
     global_usage_percent: number;
     backend_process_usage_percent: number;
+    child_processes_usage_percent?: number;
+    app_total_usage_percent?: number;
   }
 
   interface RamInfo {
@@ -57,14 +59,21 @@
 
   interface MetricSample {
     timestamp_unix_secs: number;
+    timestamp_unix_ms?: number;
     time_label: string;
     cpu_percent: number;
     backend_cpu_percent: number;
+    child_cpu_percent?: number;
+    app_cpu_percent?: number;
     ram_percent: number;
     ram_used_mb: number;
     disk_percent: number;
     network_rx_mb_s: number;
     network_tx_mb_s: number;
+    phase_stage?: number;
+    phase_sub_stage?: string;
+    phase_label?: string;
+    active_program?: string | null;
   }
 
   interface HardwareTelemetry {
@@ -85,6 +94,22 @@
     exit_code: number | null;
     started_at_unix_ms: number;
     duration_ms: number | null;
+    cpu_time_ms?: number | null;
+    cpu_usage_percent?: number | null;
+  }
+
+  interface PhaseEvent {
+    event_id: number;
+    stage: number;
+    sub_stage: string;
+    name: string;
+    program: string | null;
+    os_pid: number | null;
+    status: string;
+    started_at_unix_ms: number;
+    ended_at_unix_ms: number | null;
+    duration_ms: number | null;
+    peak_cpu_percent: number | null;
   }
 
   interface OsTelemetry {
@@ -100,6 +125,7 @@
       description: string;
       cpu_workload_type: string;
     };
+    phase_history?: PhaseEvent[];
     synchronization: {
       max_pipeline_permits: number;
       available_pipeline_permits: number;
@@ -129,23 +155,43 @@
     };
   }
 
+  const PIPELINE_STAGES = [
+    { sub: '1', short: 'GĐ 1', title: 'Khởi động (Idle)' },
+    { sub: '2.1', short: 'GĐ 2.1', title: 'Đọc metadata (ffprobe)' },
+    { sub: '2.2', short: 'GĐ 2.2', title: 'Chuyển mã (ffmpeg)' },
+    { sub: '2.3', short: 'GĐ 2.3', title: 'Cắt khung hình (ffmpeg)' },
+    { sub: '2.4', short: 'GĐ 2.4', title: 'Phân tích AI Vision' },
+    { sub: '3', short: 'GĐ 3', title: 'Thu hồi & Idle' },
+  ] as const;
+
   let hw: HardwareTelemetry | null = null;
   let osData: OsTelemetry | null = null;
   let loading = true;
   let error = '';
   let pollInterval: number | null = null;
+  let chartFocus: 'all' | 'cpu_only' = 'cpu_only';
 
   let streamCanvas: HTMLCanvasElement | undefined;
   let streamChart: Chart | null = null;
+  let latestHistory: MetricSample[] = [];
+
+  function restartPolling() {
+    if (pollInterval) clearInterval(pollInterval);
+    const intervalMs = viewMode === 'engineer' ? 600 : 1200;
+    pollInterval = window.setInterval(fetchMetrics, intervalMs);
+  }
 
   onMount(() => {
     fetchMetrics();
-    pollInterval = window.setInterval(fetchMetrics, 1200);
+    restartPolling();
   });
 
   onDestroy(() => {
     if (pollInterval) clearInterval(pollInterval);
-    if (streamChart) streamChart.destroy();
+    if (streamChart) {
+      streamChart.destroy();
+      streamChart = null;
+    }
   });
 
   async function fetchMetrics() {
@@ -168,73 +214,174 @@
   }
 
   function setViewMode(mode: ViewMode) {
+    if (mode === viewMode) return;
+    if (viewMode === 'engineer' && streamChart) {
+      streamChart.destroy();
+      streamChart = null;
+    }
     viewMode = mode;
+    restartPolling();
     if (mode === 'engineer') {
-      tick().then(updateWaveChart);
+      tick().then(() => {
+        updateWaveChart();
+        fetchMetrics();
+      });
     }
   }
+
+  function setChartFocus(mode: 'all' | 'cpu_only') {
+    chartFocus = mode;
+    if (streamChart) {
+      streamChart.destroy();
+      streamChart = null;
+    }
+    tick().then(updateWaveChart);
+  }
+
+  function getPhaseBandStyle(sub: string): { fill: string; text: string; tag: string } {
+    switch (sub) {
+      case '2.1':
+        return { fill: 'rgba(6, 182, 212, 0.14)', text: '#22d3ee', tag: '2.1 ffprobe' };
+      case '2.2':
+        return { fill: 'rgba(239, 68, 68, 0.16)', text: '#f87171', tag: '2.2 transcode' };
+      case '2.3':
+        return { fill: 'rgba(245, 158, 11, 0.15)', text: '#fbbf24', tag: '2.3 extract' };
+      case '2.4':
+        return { fill: 'rgba(168, 85, 247, 0.12)', text: '#c084fc', tag: '2.4 AI' };
+      case '3':
+        return { fill: 'rgba(34, 197, 94, 0.06)', text: '#4ade80', tag: 'GĐ 3' };
+      default:
+        return { fill: 'rgba(148, 163, 184, 0.05)', text: '#94a3b8', tag: 'GĐ 1' };
+    }
+  }
+
+  const phaseBandsPlugin = {
+    id: 'phaseBands',
+    beforeDatasetsDraw(chart: Chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales.x || latestHistory.length === 0) return;
+
+      ctx.save();
+      let runStart = 0;
+      while (runStart < latestHistory.length) {
+        const sub = latestHistory[runStart].phase_sub_stage || '1';
+        let runEnd = runStart;
+        while (
+          runEnd + 1 < latestHistory.length &&
+          (latestHistory[runEnd + 1].phase_sub_stage || '1') === sub
+        ) {
+          runEnd++;
+        }
+
+        const xStart =
+          runStart === 0
+            ? chartArea.left
+            : (scales.x.getPixelForValue(runStart - 1) + scales.x.getPixelForValue(runStart)) / 2;
+        const xEnd =
+          runEnd === latestHistory.length - 1
+            ? chartArea.right
+            : (scales.x.getPixelForValue(runEnd) + scales.x.getPixelForValue(runEnd + 1)) / 2;
+        const width = Math.max(2, xEnd - xStart);
+        const style = getPhaseBandStyle(sub);
+
+        ctx.fillStyle = style.fill;
+        ctx.fillRect(xStart, chartArea.top, width, chartArea.bottom - chartArea.top);
+
+        // Vẽ nhãn giai đoạn gọn ở mép trên dải màu nếu đủ rộng hoặc là tiểu giai đoạn 2.x
+        if (width >= 26 || sub.startsWith('2.')) {
+          ctx.fillStyle = style.text;
+          ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'left';
+          ctx.fillText(style.tag, xStart + 4, chartArea.top + 12);
+        }
+
+        runStart = runEnd + 1;
+      }
+      ctx.restore();
+    },
+  };
 
   function updateWaveChart() {
     if (!streamCanvas || !hw || !hw.history || hw.history.length === 0) return;
 
+    latestHistory = hw.history;
     const labels = hw.history.map((h) => h.time_label);
-    const cpuData = hw.history.map((h) => h.cpu_percent);
+    const appCpuData = hw.history.map((h) => h.app_cpu_percent ?? h.backend_cpu_percent);
+    const sysCpuData = hw.history.map((h) => h.cpu_percent);
     const ramData = hw.history.map((h) => h.ram_percent);
-    const diskData = hw.history.map((h) => h.disk_percent);
+    const pointRadii = hw.history.map((h) =>
+      h.phase_sub_stage && ['2.1', '2.2', '2.3'].includes(h.phase_sub_stage) ? 3 : 0
+    );
 
     if (streamChart) {
       streamChart.data.labels = labels;
-      streamChart.data.datasets[0].data = cpuData;
-      streamChart.data.datasets[1].data = ramData;
-      streamChart.data.datasets[2].data = diskData;
-      streamChart.update('none'); // Update smoothly without full animation reset
+      streamChart.data.datasets[0].data = appCpuData;
+      (streamChart.data.datasets[0] as any).pointRadius = pointRadii;
+      streamChart.data.datasets[1].data = sysCpuData;
+      if (chartFocus === 'all' && streamChart.data.datasets[2]) {
+        streamChart.data.datasets[2].data = ramData;
+      }
+      streamChart.update('none');
       return;
     }
 
     const ctx = streamCanvas.getContext('2d');
     if (!ctx) return;
 
+    const datasets: any[] = [
+      {
+        label: 'CPU ứng dụng + tiến trình con (ffprobe/ffmpeg) (%)',
+        data: appCpuData,
+        borderColor: '#f97316',
+        backgroundColor: 'rgba(249, 115, 22, 0.2)',
+        tension: 0.25,
+        fill: true,
+        borderWidth: 2.5,
+        pointRadius: pointRadii,
+        pointBackgroundColor: '#fdba74',
+        pointBorderColor: '#f97316',
+      },
+      {
+        label: 'CPU tổng hệ thống (%)',
+        data: sysCpuData,
+        borderColor: '#38bdf8',
+        backgroundColor: 'rgba(56, 189, 248, 0.06)',
+        tension: 0.25,
+        fill: chartFocus === 'cpu_only',
+        borderWidth: 1.6,
+        pointRadius: 0,
+      },
+    ];
+
+    if (chartFocus === 'all') {
+      datasets.push({
+        label: 'Bộ nhớ RAM (%)',
+        data: ramData,
+        borderColor: '#a855f7',
+        backgroundColor: 'transparent',
+        borderDash: [4, 4],
+        tension: 0.25,
+        fill: false,
+        borderWidth: 1.5,
+        pointRadius: 0,
+      });
+    }
+
     streamChart = new Chart(ctx, {
       type: 'line',
       data: {
         labels,
-        datasets: [
-          {
-            label: 'CPU tổng hệ thống (%)',
-            data: cpuData,
-            borderColor: '#38bdf8',
-            backgroundColor: 'rgba(56, 189, 248, 0.1)',
-            tension: 0.3,
-            fill: true,
-            borderWidth: 2,
-            pointRadius: 0,
-          },
-          {
-            label: 'Bộ nhớ RAM (%)',
-            data: ramData,
-            borderColor: '#a855f7',
-            backgroundColor: 'rgba(168, 85, 247, 0.05)',
-            tension: 0.3,
-            fill: true,
-            borderWidth: 2,
-            pointRadius: 0,
-          },
-          {
-            label: 'Ổ đĩa C: (%)',
-            data: diskData,
-            borderColor: '#eab308',
-            backgroundColor: 'transparent',
-            borderDash: [4, 4],
-            tension: 0.1,
-            borderWidth: 1.5,
-            pointRadius: 0,
-          },
-        ],
+        datasets,
       },
+      plugins: [phaseBandsPlugin],
       options: {
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
+        interaction: {
+          mode: 'index',
+          intersect: false,
+        },
         scales: {
           y: {
             min: 0,
@@ -244,16 +391,44 @@
           },
           x: {
             grid: { display: false },
-            ticks: { color: '#94a3b8', maxTicksLimit: 8 },
+            ticks: { color: '#94a3b8', maxTicksLimit: 10 },
           },
         },
         plugins: {
           legend: {
             labels: { color: '#cbd5e1', font: { size: 12 } },
           },
+          tooltip: {
+            callbacks: {
+              afterBody: (items) => {
+                const idx = items[0]?.dataIndex;
+                if (idx == null || !latestHistory[idx]) return [];
+                const s = latestHistory[idx];
+                const lines = [`Giai đoạn: ${s.phase_label || 'GĐ 1: Khởi động'}`];
+                if (s.active_program) {
+                  lines.push(`Tiến trình hoạt động: ${s.active_program}`);
+                }
+                if (typeof s.child_cpu_percent === 'number' && s.child_cpu_percent > 0) {
+                  lines.push(`Riêng tiến trình con (ffprobe/ffmpeg): ${s.child_cpu_percent}%`);
+                }
+                return lines;
+              },
+            },
+          },
         },
       },
     });
+  }
+
+  function getLatestStageEvent(subStage: string): PhaseEvent | null {
+    const list = osData?.phase_history || [];
+    return list.find((e) => e.sub_stage === subStage) || null;
+  }
+
+  function formatDuration(ms: number | null | undefined): string {
+    if (ms == null) return '—';
+    if (ms < 1000) return `${ms} ms`;
+    return `${(ms / 1000).toFixed(2)} s`;
   }
 
   function getStatusColor(pct: number): string {
@@ -272,13 +447,13 @@
       return 'Giai đoạn 3: Giải phóng tài nguyên';
     }
     if (n.includes('2.2') || n.includes('transcoding') || n.includes('chuyển mã')) {
-      return 'Giai đoạn 2.2: Chuyển mã video (FFmpeg)';
+      return 'Giai đoạn 2.2: Chuyển mã video (ffmpeg)';
     }
     if (n.includes('2.3') || n.includes('extraction') || n.includes('trích xuất')) {
-      return 'Giai đoạn 2.3: Trích xuất khung hình (FFmpeg)';
+      return 'Giai đoạn 2.3: Trích xuất khung hình (ffmpeg)';
     }
     if (n.includes('2.1') || n.includes('metadata') || n.includes('probing') || n.includes('đọc thông tin')) {
-      return 'Giai đoạn 2.1: Đọc thông tin video (FFmpeg)';
+      return 'Giai đoạn 2.1: Đọc thông tin video (ffprobe)';
     }
     if (n.includes('2.4') || n.includes('vision') || n.includes('detection') || n.includes('phân tích')) {
       return 'Giai đoạn 2.4: Phân tích hình ảnh AI';
@@ -420,7 +595,7 @@
               >
                 <div class="inner-circle">
                   <span class="val">{hw.disks[0]?.used_percent || 0}%</span>
-                  <span class="lbl">Dung lượng đầy</span>
+                  <span class="lbl">Đã sử dụng</span>
                 </div>
               </div>
             </div>
@@ -520,11 +695,84 @@
           </div>
         </div>
 
+        <!-- Tiến trình chuyển dịch 3 Giai đoạn HĐH (luôn lưu vết GĐ 1 & GĐ 2.1 dù kết thúc trong vài chục ms) -->
+        <div class="tech-card phase-stepper-card">
+          <div class="card-head">
+            <h3>Lộ trình 3 giai đoạn xử lý HĐH (Lưu vết đầy đủ)</h3>
+            <span class="tag">Lấy mẫu nền 500ms + Xung tiến trình con</span>
+          </div>
+          <div class="phase-stepper">
+            {#each PIPELINE_STAGES as st}
+              {@const ev = getLatestStageEvent(st.sub)}
+              {@const stStatus = ev ? ev.status : 'pending'}
+              <div
+                class="phase-pill"
+                class:active={stStatus === 'active'}
+                class:completed={stStatus === 'completed'}
+                class:skipped={stStatus === 'skipped'}
+                class:failed={stStatus === 'failed' || stStatus === 'aborted'}
+              >
+                <div class="pill-top">
+                  <span class="pill-code">{st.short}</span>
+                  <span class="pill-state">
+                    {#if stStatus === 'active'}
+                      Đang chạy
+                    {:else if stStatus === 'completed'}
+                      Hoàn tất
+                    {:else if stStatus === 'skipped'}
+                      Bỏ qua (.mp4)
+                    {:else if stStatus === 'failed' || stStatus === 'aborted'}
+                      Lỗi / Hủy
+                    {:else}
+                      Chưa chạy
+                    {/if}
+                  </span>
+                </div>
+                <div class="pill-title">{st.title}</div>
+                <div class="pill-meta">
+                  <span>Thời lượng: {ev ? formatDuration(ev.duration_ms) : '—'}</span>
+                  {#if ev?.peak_cpu_percent != null}
+                    <span class="pill-cpu">CPU: {ev.peak_cpu_percent}%</span>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+          <p class="phase-note">
+            Giai đoạn 1 (Khởi động) và Giai đoạn 2.1 (<code>ffprobe</code> đọc header tệp, thường chỉ mất 50–200 ms)
+            được máy chủ ghi nhận liên tục vào bộ đệm vòng <code>phase_history</code> ngay từ lúc khởi động để người dùng
+            vẫn quan sát đầy đủ kể cả khi chuyển sang Chế độ kỹ thuật muộn hơn.
+          </p>
+        </div>
+
         <!-- Biểu đồ Sóng Thời Gian Thực -->
         <div class="tech-card wave-card">
-          <div class="card-head">
-            <h3>Giám sát tài nguyên hệ thống</h3>
-            <span class="tag">60 giây gần nhất</span>
+          <div class="card-head wave-head">
+            <div>
+              <h3>Biểu đồ tải CPU theo giai đoạn tiến trình</h3>
+              <span class="wave-sub">
+                Tách riêng <strong>CPU ứng dụng + ffprobe/ffmpeg</strong> (đo trực tiếp qua <code>GetProcessTimes</code>) khỏi nhiễu nền hệ điều hành
+              </span>
+            </div>
+            <div class="chart-controls">
+              <button
+                type="button"
+                class="mini-toggle"
+                class:active={chartFocus === 'cpu_only'}
+                on:click={() => setChartFocus('cpu_only')}
+              >
+                Tập trung CPU
+              </button>
+              <button
+                type="button"
+                class="mini-toggle"
+                class:active={chartFocus === 'all'}
+                on:click={() => setChartFocus('all')}
+              >
+                CPU + RAM
+              </button>
+              <span class="tag">60 giây gần nhất (0.5s/mẫu)</span>
+            </div>
           </div>
           <div class="canvas-container">
             <canvas bind:this={streamCanvas}></canvas>
@@ -536,25 +784,26 @@
           <!-- Bảng PCB -->
           <div class="tech-card pcb-card">
             <div class="card-head">
-              <h3>Danh sách tiến trình con</h3>
-              <span class="tag">Đã thu hồi</span>
+              <h3>Danh sách tiến trình con (PCB)</h3>
+              <span class="tag">Đã thu hồi: {osData.process_table.reaped_processes_count}</span>
             </div>
             <div class="table-wrap">
               <table class="tech-table">
                 <thead>
                   <tr>
-                    <th>Mã bản ghi</th>
-                    <th>Mã tiến trình (PID)</th>
+                    <th>STT</th>
+                    <th>PID</th>
                     <th>Chương trình</th>
                     <th>Trạng thái</th>
-                    <th>Mã thoát</th>
+                    <th>Exit Code</th>
+                    <th>CPU (%)</th>
                     <th>Thời gian chạy</th>
                   </tr>
                 </thead>
                 <tbody>
                   {#if osData.process_table.active_child_processes.length === 0 && osData.process_table.recent_pcb_history.length === 0}
                     <tr>
-                      <td colspan="6" class="center-text">Chưa có tiến trình con nào được kích hoạt.</td>
+                      <td colspan="7" class="center-text">Chưa có tiến trình con nào được kích hoạt.</td>
                     </tr>
                   {:else}
                     <!-- Active processes -->
@@ -565,18 +814,26 @@
                         <td><code>{p.program}</code></td>
                         <td><span class="status-badge running">ĐANG CHẠY</span></td>
                         <td>—</td>
+                        <td>{p.cpu_usage_percent != null ? `${p.cpu_usage_percent}%` : '...'}</td>
                         <td>{p.duration_ms ? `${p.duration_ms} ms` : 'Đang chạy'}</td>
                       </tr>
                     {/each}
                     <!-- History reaped processes -->
-                    {#each osData.process_table.recent_pcb_history.slice(0, 6) as p}
+                    {#each osData.process_table.recent_pcb_history.slice(0, 8) as p}
                       <tr>
                         <td>#{p.record_id}</td>
                         <td><span class="pid-badge">{p.os_pid}</span></td>
                         <td><code>{p.program}</code></td>
                         <td><span class="status-badge reaped">ĐÃ THU HỒI</span></td>
                         <td><code>exit({p.exit_code ?? 0})</code></td>
-                        <td>{p.duration_ms ? `${p.duration_ms} ms` : '—'}</td>
+                        <td>
+                          {#if p.cpu_usage_percent != null}
+                            <span class="cpu-pill">{p.cpu_usage_percent}%</span>
+                          {:else}
+                            —
+                          {/if}
+                        </td>
+                        <td>{p.duration_ms != null ? `${p.duration_ms} ms` : '—'}</td>
                       </tr>
                     {/each}
                   {/if}
@@ -623,6 +880,10 @@
                   <div class="sc-item">
                     <span class="sc-op">Chờ và thu hồi tiến trình con:</span>
                     <span class="sc-fn">wait_with_output() / waitpid()</span>
+                  </div>
+                  <div class="sc-item">
+                    <span class="sc-op">Đo CPU cây tiến trình cha/con:</span>
+                    <span class="sc-fn">OpenProcess() & GetProcessTimes()</span>
                   </div>
                   <div class="sc-item">
                     <span class="sc-op">Thu thập thông tin CPU và RAM:</span>
@@ -986,8 +1247,186 @@
   }
 
   .canvas-container {
-    height: 240px;
+    height: 270px;
     width: 100%;
+  }
+
+  /* 3-Phase Execution Stepper */
+  .phase-stepper {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 1100px) {
+    .phase-stepper {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .phase-stepper {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .phase-pill {
+    background: #131d31;
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    border-radius: 8px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: border-color 0.2s ease, background 0.2s ease;
+  }
+
+  .phase-pill.active {
+    background: rgba(249, 115, 22, 0.12);
+    border-color: rgba(249, 115, 22, 0.6);
+    box-shadow: 0 0 12px rgba(249, 115, 22, 0.15);
+  }
+
+  .phase-pill.completed {
+    background: rgba(34, 197, 94, 0.08);
+    border-color: rgba(34, 197, 94, 0.35);
+  }
+
+  .phase-pill.skipped {
+    background: rgba(148, 163, 184, 0.06);
+    border-style: dashed;
+    border-color: rgba(148, 163, 184, 0.3);
+  }
+
+  .phase-pill.failed {
+    background: rgba(239, 68, 68, 0.1);
+    border-color: rgba(239, 68, 68, 0.45);
+  }
+
+  .pill-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pill-code {
+    font-family: monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: #38bdf8;
+  }
+
+  .phase-pill.active .pill-code {
+    color: #fb923c;
+  }
+
+  .phase-pill.completed .pill-code {
+    color: #4ade80;
+  }
+
+  .pill-state {
+    font-size: 10px;
+    font-weight: 600;
+    color: #94a3b8;
+  }
+
+  .phase-pill.active .pill-state {
+    color: #fdba74;
+  }
+
+  .phase-pill.completed .pill-state {
+    color: #86efac;
+  }
+
+  .pill-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #e2e8f0;
+    line-height: 1.3;
+  }
+
+  .pill-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: #94a3b8;
+    font-family: monospace;
+    margin-top: 2px;
+  }
+
+  .pill-cpu {
+    color: #fb923c;
+    font-weight: 600;
+  }
+
+  .phase-note {
+    margin: 12px 0 0 0;
+    font-size: 12px;
+    color: #94a3b8;
+    line-height: 1.45;
+  }
+
+  .phase-note code,
+  .wave-sub code {
+    background: rgba(30, 41, 59, 0.9);
+    color: #7dd3fc;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+
+  .wave-head {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .wave-sub {
+    display: block;
+    font-size: 12px;
+    color: #94a3b8;
+    margin-top: 4px;
+  }
+
+  .wave-sub strong {
+    color: #fb923c;
+  }
+
+  .chart-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mini-toggle {
+    background: #1e293b;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #94a3b8;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .mini-toggle.active {
+    background: rgba(249, 115, 22, 0.2);
+    border-color: rgba(249, 115, 22, 0.6);
+    color: #fdba74;
+  }
+
+  .cpu-pill {
+    display: inline-block;
+    background: rgba(249, 115, 22, 0.16);
+    color: #fb923c;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-size: 12px;
+    font-weight: 600;
   }
 
   .tech-row-split {

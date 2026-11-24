@@ -56,6 +56,150 @@ pub struct PcbEntry {
     pub exit_code: Option<i32>,
     pub started_at_unix_ms: u64,
     pub duration_ms: Option<u64>,
+    /// Tổng thời gian CPU (Kernel + User) do nhân HĐH ghi nhận qua `GetProcessTimes` (ms).
+    pub cpu_time_ms: Option<u64>,
+    /// Tỷ lệ chiếm dụng CPU trung bình của tiến trình con trong suốt vòng đời (% tổng năng lực CPU).
+    pub cpu_usage_percent: Option<f64>,
+}
+
+/// Sự kiện chuyển dịch giai đoạn xử lý HĐH (Phase Transition Record).
+/// Lưu trong Ring Buffer giúp giao diện kỹ thuật luôn hiển thị đầy đủ lịch sử
+/// các giai đoạn ngắn như Giai đoạn 1 (Khởi động) và Giai đoạn 2.1 (`ffprobe`).
+#[derive(Debug, Clone, Serialize)]
+pub struct PhaseEvent {
+    pub event_id: u64,
+    pub stage: u8,
+    pub sub_stage: String,
+    pub name: String,
+    pub program: Option<String>,
+    pub os_pid: Option<u32>,
+    /// Trạng thái: "active" | "completed" | "failed" | "aborted" | "skipped"
+    pub status: String,
+    pub started_at_unix_ms: u64,
+    pub ended_at_unix_ms: Option<u64>,
+    pub duration_ms: Option<u64>,
+    pub peak_cpu_percent: Option<f64>,
+}
+
+#[cfg(windows)]
+mod win32_proc {
+    use std::ffi::c_void;
+
+    pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+    #[repr(C)]
+    #[derive(Debug, Copy, Clone, Default)]
+    pub struct FILETIME {
+        pub dw_low_date_time: u32,
+        pub dw_high_date_time: u32,
+    }
+
+    impl FILETIME {
+        pub fn to_u64(self) -> u64 {
+            ((self.dw_high_date_time as u64) << 32) | (self.dw_low_date_time as u64)
+        }
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn OpenProcess(
+            dw_desired_access: u32,
+            b_inherit_handle: i32,
+            dw_process_id: u32,
+        ) -> *mut c_void;
+        pub fn GetProcessTimes(
+            h_process: *mut c_void,
+            lp_creation_time: *mut FILETIME,
+            lp_exit_time: *mut FILETIME,
+            lp_kernel_time: *mut FILETIME,
+            lp_user_time: *mut FILETIME,
+        ) -> i32;
+        pub fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    /// RAII wrapper giữ `HANDLE` tiến trình con ở quyền `PROCESS_QUERY_LIMITED_INFORMATION`.
+    /// Nhờ giữ handle này qua thời điểm `wait_with_output()`, nhân Windows vẫn lưu khối thống kê
+    /// `CreationTime / ExitTime / KernelTime / UserTime` cho đến khi `Drop` gọi `CloseHandle()`.
+    pub struct ChildHandle(*mut c_void);
+
+    // Win32 kernel HANDLE là chỉ số bảng đối tượng toàn tiến trình, an toàn để chuyển giữa các thread.
+    unsafe impl Send for ChildHandle {}
+    unsafe impl Sync for ChildHandle {}
+
+    impl ChildHandle {
+        pub fn open(pid: u32) -> Option<Self> {
+            if pid == 0 {
+                return None;
+            }
+            let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if h.is_null() {
+                None
+            } else {
+                Some(Self(h))
+            }
+        }
+
+        /// Đọc tổng thời gian CPU (ms) và % CPU trung bình toàn vòng đời từ Kernel.
+        pub fn measure_lifetime_cpu(&self, fallback_wall_ms: u64) -> Option<(u64, f64)> {
+            let mut creation = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+
+            let ok = unsafe {
+                GetProcessTimes(self.0, &mut creation, &mut exit, &mut kernel, &mut user)
+            };
+            if ok == 0 {
+                return None;
+            }
+
+            let total_cpu_100ns = kernel.to_u64().saturating_add(user.to_u64());
+            let wall_100ns = if exit.to_u64() > creation.to_u64() {
+                exit.to_u64() - creation.to_u64()
+            } else {
+                fallback_wall_ms.max(1) * 10_000
+            };
+
+            let logical_cores = std::thread::available_parallelism()
+                .map(|n| n.get() as f64)
+                .unwrap_or(4.0)
+                .max(1.0);
+
+            let cpu_time_ms = total_cpu_100ns / 10_000;
+            let cpu_pct = if wall_100ns > 0 {
+                ((total_cpu_100ns as f64) / (wall_100ns as f64 * logical_cores) * 100.0)
+                    .clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+
+            Some((cpu_time_ms, (cpu_pct * 10.0).round() / 10.0))
+        }
+    }
+
+    impl Drop for ChildHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+                self.0 = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod win32_proc {
+    pub struct ChildHandle;
+    impl ChildHandle {
+        pub fn open(_pid: u32) -> Option<Self> {
+            None
+        }
+        pub fn measure_lifetime_cpu(&self, _fallback_wall_ms: u64) -> Option<(u64, f64)> {
+            None
+        }
+    }
 }
 
 /// Trạng thái của tác vụ trong Bộ lập lịch (Job Scheduler State).
@@ -92,6 +236,10 @@ struct OsCriticalState {
     active_jobs: HashMap<u64, (JobScheduleEntry, Instant)>,
     /// Lịch sử các Job đã hoàn thành (Ring Buffer).
     job_history: VecDeque<JobScheduleEntry>,
+    /// Lịch sử chuyển dịch giai đoạn HĐH (Ring Buffer: giữ lại Giai đoạn 1, 2.1, 2.2, 2.3, 2.4, 3).
+    phase_history: VecDeque<PhaseEvent>,
+    /// Số tác vụ đang chạy ở Giai đoạn 2.4 (Phân tích hình ảnh AI).
+    active_ai_analyses: usize,
     /// Thống kê phục vụ tính trung bình Waiting Time & Turnaround Time.
     total_waiting_time_ms: u64,
     total_turnaround_time_ms: u64,
@@ -107,12 +255,54 @@ impl Default for OsCriticalState {
             pcb_history: VecDeque::with_capacity(MAX_HISTORY_ENTRIES),
             active_jobs: HashMap::new(),
             job_history: VecDeque::with_capacity(MAX_HISTORY_ENTRIES),
+            phase_history: VecDeque::with_capacity(MAX_HISTORY_ENTRIES),
+            active_ai_analyses: 0,
             total_waiting_time_ms: 0,
             total_turnaround_time_ms: 0,
             completed_jobs_count: 0,
             failed_jobs_count: 0,
             reaped_processes_count: 0,
         }
+    }
+}
+
+impl OsCriticalState {
+    fn push_phase_event(&mut self, event: PhaseEvent) {
+        if self.phase_history.len() >= MAX_HISTORY_ENTRIES {
+            // Ưu tiên giữ lại bản ghi Giai đoạn 1 đầu tiên nếu vẫn còn nằm ở vị trí 0
+            if self
+                .phase_history
+                .front()
+                .map(|e| e.sub_stage == "1")
+                .unwrap_or(false)
+                && self.phase_history.len() > 1
+            {
+                self.phase_history.remove(1);
+            } else {
+                self.phase_history.pop_front();
+            }
+        }
+        self.phase_history.push_back(event);
+    }
+
+    fn close_active_idle_phases(&mut self, now_ms: u64) {
+        for ev in self.phase_history.iter_mut() {
+            if ev.status == "active" && (ev.sub_stage == "1" || ev.sub_stage == "3") {
+                ev.status = "completed".to_string();
+                ev.ended_at_unix_ms = Some(now_ms);
+                ev.duration_ms = Some(now_ms.saturating_sub(ev.started_at_unix_ms));
+            }
+        }
+    }
+}
+
+fn classify_program_phase(program: &str) -> (&'static str, &'static str) {
+    if program.contains("transcode") {
+        ("2.2", "Giai đoạn 2.2: Chuyển mã nén video (ffmpeg)")
+    } else if program.contains("extract") {
+        ("2.3", "Giai đoạn 2.3: Trích xuất khung hình (ffmpeg)")
+    } else {
+        ("2.1", "Giai đoạn 2.1: Đọc thông tin video (ffprobe)")
     }
 }
 
@@ -162,17 +352,138 @@ impl OsRuntime {
     pub fn new(max_pipeline_permits: usize, max_subprocess_permits: usize) -> Self {
         let p_permits = max_pipeline_permits.max(1);
         let s_permits = max_subprocess_permits.max(1);
+        let mut initial_state = OsCriticalState::default();
+        initial_state.push_phase_event(PhaseEvent {
+            event_id: 1,
+            stage: 1,
+            sub_stage: "1".to_string(),
+            name: "Giai đoạn 1: Khởi động hệ thống".to_string(),
+            program: Some("imwatching-backend".to_string()),
+            os_pid: Some(std::process::id()),
+            status: "active".to_string(),
+            started_at_unix_ms: unix_now_ms(),
+            ended_at_unix_ms: None,
+            duration_ms: None,
+            peak_cpu_percent: None,
+        });
+
         Self {
             started_at: Instant::now(),
             max_pipeline_permits: p_permits,
             max_subprocess_permits: s_permits,
             pipeline_semaphore: Arc::new(Semaphore::new(p_permits)),
             subprocess_semaphore: Arc::new(Semaphore::new(s_permits)),
-            critical_section: Mutex::new(OsCriticalState::default()),
+            critical_section: Mutex::new(initial_state),
             state_notify: Notify::new(),
             shutdown_requested: AtomicBool::new(false),
-            next_record_id: AtomicU64::new(1),
+            next_record_id: AtomicU64::new(2),
             mutex_acquisitions: AtomicU64::new(0),
+        }
+    }
+
+    /// Trả về danh sách PID các tiến trình con (`ffmpeg`, `ffprobe`) đang chạy để `HardwareMonitor`
+    /// đọc trực tiếp CPU của cây tiến trình qua `GetProcessTimes`.
+    pub fn active_child_pids(&self) -> Vec<(u32, String)> {
+        let cs = self.lock_critical();
+        cs.active_processes
+            .values()
+            .map(|(entry, _)| (entry.os_pid, entry.program.clone()))
+            .collect()
+    }
+
+    /// Trả về nhãn giai đoạn hiện tại `(stage, sub_stage, short_label, active_program)` để gắn
+    /// vào từng mẫu chuỗi thời gian của biểu đồ CPU.
+    pub fn current_phase_tag(&self) -> (u8, &'static str, &'static str, Option<String>) {
+        let cs = self.lock_critical();
+        if self.is_shutting_down() {
+            return (3, "3", "GĐ 3: Tắt an toàn", None);
+        }
+        if let Some((proc, _)) = cs.active_processes.values().next() {
+            let (sub, _) = classify_program_phase(&proc.program);
+            let short = match sub {
+                "2.2" => "2.2 Transcode (ffmpeg)",
+                "2.3" => "2.3 Extract (ffmpeg)",
+                _ => "2.1 Probe (ffprobe)",
+            };
+            return (2, sub, short, Some(proc.program.clone()));
+        }
+        let has_running_job = cs
+            .active_jobs
+            .values()
+            .any(|(j, _)| j.state == JobState::Running);
+        if cs.active_ai_analyses > 0 || has_running_job {
+            return (2, "2.4", "2.4 AI Vision", Some("ai:vision".to_string()));
+        }
+        if cs.completed_jobs_count > 0 || cs.reaped_processes_count > 0 {
+            return (3, "3", "GĐ 3: Idle (Thu hồi)", None);
+        }
+        (1, "1", "GĐ 1: Khởi động", None)
+    }
+
+    /// Cập nhật đỉnh CPU quan sát được cho các giai đoạn đang hoạt động trong `phase_history`.
+    pub fn update_active_phase_peak_cpu(&self, cpu_pct: f64) {
+        let mut cs = self.lock_critical();
+        for ev in cs.phase_history.iter_mut() {
+            if ev.status == "active" {
+                let prev = ev.peak_cpu_percent.unwrap_or(0.0);
+                if cpu_pct > prev {
+                    ev.peak_cpu_percent = Some((cpu_pct * 10.0).round() / 10.0);
+                }
+            }
+        }
+    }
+
+    /// Ghi nhận một tiểu giai đoạn được bỏ qua có chủ đích (ví dụ GĐ 2.2 khi tệp tải lên đã là `.mp4`).
+    pub fn record_skipped_phase(&self, sub_stage: &str, name: &str, reason: &str) {
+        let event_id = self.next_record_id.fetch_add(1, Ordering::Relaxed);
+        let now_ms = unix_now_ms();
+        {
+            let mut cs = self.lock_critical();
+            cs.push_phase_event(PhaseEvent {
+                event_id,
+                stage: 2,
+                sub_stage: sub_stage.to_string(),
+                name: name.to_string(),
+                program: Some(reason.to_string()),
+                os_pid: None,
+                status: "skipped".to_string(),
+                started_at_unix_ms: now_ms,
+                ended_at_unix_ms: Some(now_ms),
+                duration_ms: Some(0),
+                peak_cpu_percent: None,
+            });
+        }
+        self.state_notify.notify_waiters();
+    }
+
+    /// Bắt đầu Giai đoạn 2.4 (Phân tích hình ảnh AI + tính Motion Score) với RAII Guard.
+    pub fn begin_ai_analysis_phase(self: &Arc<Self>, video_id: &str) -> AiPhaseGuard {
+        let event_id = self.next_record_id.fetch_add(1, Ordering::Relaxed);
+        let now_ms = unix_now_ms();
+        {
+            let mut cs = self.lock_critical();
+            cs.close_active_idle_phases(now_ms);
+            cs.active_ai_analyses += 1;
+            cs.push_phase_event(PhaseEvent {
+                event_id,
+                stage: 2,
+                sub_stage: "2.4".to_string(),
+                name: "Giai đoạn 2.4: Phân tích hình ảnh AI".to_string(),
+                program: Some(format!("ai:vision ({})", &video_id[..video_id.len().min(8)])),
+                os_pid: Some(std::process::id()),
+                status: "active".to_string(),
+                started_at_unix_ms: now_ms,
+                ended_at_unix_ms: None,
+                duration_ms: None,
+                peak_cpu_percent: None,
+            });
+        }
+        self.state_notify.notify_waiters();
+        AiPhaseGuard {
+            runtime: self.clone(),
+            event_id,
+            started_at: Instant::now(),
+            finished: false,
         }
     }
 
@@ -274,7 +585,7 @@ impl OsRuntime {
     }
 
     /// Đăng ký một Tiến trình con (Child Process) vừa được tạo bởi `Command::spawn()` vào bảng PCB.
-    /// Trả về `ProcessGuard` (RAII) đảm bảo thu hồi trạng thái khi tiến trình kết thúc.
+    /// Trả về `ProcessGuard` (RAII) đảm bảo thu hồi trạng thái và đọc CPU thực từ Kernel khi kết thúc.
     pub fn register_process(
         self: &Arc<Self>,
         os_pid: u32,
@@ -282,7 +593,12 @@ impl OsRuntime {
         target: &str,
     ) -> ProcessGuard {
         let record_id = self.next_record_id.fetch_add(1, Ordering::Relaxed);
+        let phase_event_id = self.next_record_id.fetch_add(1, Ordering::Relaxed);
         let started_instant = Instant::now();
+        let now_ms = unix_now_ms();
+        let (sub_stage, phase_name) = classify_program_phase(program);
+        let child_handle = win32_proc::ChildHandle::open(os_pid);
+
         let entry = PcbEntry {
             record_id,
             os_pid,
@@ -290,20 +606,40 @@ impl OsRuntime {
             target: target.to_string(),
             state: ProcessState::Running,
             exit_code: None,
-            started_at_unix_ms: unix_now_ms(),
+            started_at_unix_ms: now_ms,
             duration_ms: None,
+            cpu_time_ms: None,
+            cpu_usage_percent: None,
         };
 
         {
             let mut cs = self.lock_critical();
+            cs.close_active_idle_phases(now_ms);
             cs.active_processes
                 .insert(record_id, (entry, started_instant));
+            cs.push_phase_event(PhaseEvent {
+                event_id: phase_event_id,
+                stage: 2,
+                sub_stage: sub_stage.to_string(),
+                name: phase_name.to_string(),
+                program: Some(program.to_string()),
+                os_pid: Some(os_pid),
+                status: "active".to_string(),
+                started_at_unix_ms: now_ms,
+                ended_at_unix_ms: None,
+                duration_ms: None,
+                peak_cpu_percent: None,
+            });
         }
         self.state_notify.notify_waiters();
 
         ProcessGuard {
             runtime: self.clone(),
             record_id,
+            phase_event_id,
+            sub_stage,
+            program: program.to_string(),
+            child_handle,
             reaped_explicitly: false,
         }
     }
@@ -411,6 +747,20 @@ impl OsRuntime {
             }
         };
 
+        let now_ms = unix_now_ms();
+        let phase_history: Vec<PhaseEvent> = cs
+            .phase_history
+            .iter()
+            .rev()
+            .map(|ev| {
+                let mut cloned = ev.clone();
+                if cloned.status == "active" && cloned.duration_ms.is_none() {
+                    cloned.duration_ms = Some(now_ms.saturating_sub(cloned.started_at_unix_ms));
+                }
+                cloned
+            })
+            .collect();
+
         OsTelemetrySnapshot {
             server_pid: std::process::id(),
             os_name: std::env::consts::OS,
@@ -421,6 +771,7 @@ impl OsRuntime {
             uptime_secs: self.started_at.elapsed().as_secs(),
             shutdown_requested: self.is_shutting_down(),
             current_phase,
+            phase_history,
             synchronization: SyncTelemetry {
                 max_pipeline_permits: self.max_pipeline_permits,
                 available_pipeline_permits: avail_pipe,
@@ -476,25 +827,51 @@ impl PipelineJobGuard {
     }
 
     fn finalize_state(&self, final_state: JobState) {
-        let mut cs = self.runtime.lock_critical();
-        if let Some((mut entry, start)) = cs.active_jobs.remove(&self.job_id) {
-            let turnaround_ms = start.elapsed().as_millis() as u64;
-            entry.state = final_state;
-            entry.turnaround_time_ms = Some(turnaround_ms);
-            cs.total_turnaround_time_ms += turnaround_ms;
+        let now_ms = unix_now_ms();
+        let phase3_event_id = self.runtime.next_record_id.fetch_add(1, Ordering::Relaxed);
+        let mut entered_phase3 = false;
+        {
+            let mut cs = self.runtime.lock_critical();
+            if let Some((mut entry, start)) = cs.active_jobs.remove(&self.job_id) {
+                let turnaround_ms = start.elapsed().as_millis() as u64;
+                entry.state = final_state;
+                entry.turnaround_time_ms = Some(turnaround_ms);
+                cs.total_turnaround_time_ms += turnaround_ms;
 
-            match final_state {
-                JobState::Completed => cs.completed_jobs_count += 1,
-                _ => cs.failed_jobs_count += 1,
+                match final_state {
+                    JobState::Completed => cs.completed_jobs_count += 1,
+                    _ => cs.failed_jobs_count += 1,
+                }
+
+                if cs.job_history.len() >= MAX_HISTORY_ENTRIES {
+                    cs.job_history.pop_front();
+                }
+                cs.job_history.push_back(entry);
             }
 
-            if cs.job_history.len() >= MAX_HISTORY_ENTRIES {
-                cs.job_history.pop_front();
+            if cs.active_jobs.is_empty() && cs.active_processes.is_empty() {
+                cs.close_active_idle_phases(now_ms);
+                cs.push_phase_event(PhaseEvent {
+                    event_id: phase3_event_id,
+                    stage: 3,
+                    sub_stage: "3".to_string(),
+                    name: "Giai đoạn 3: Hoàn tất xử lý hậu kỳ".to_string(),
+                    program: Some("imwatching-backend (idle)".to_string()),
+                    os_pid: Some(std::process::id()),
+                    status: "active".to_string(),
+                    started_at_unix_ms: now_ms,
+                    ended_at_unix_ms: None,
+                    duration_ms: None,
+                    peak_cpu_percent: None,
+                });
+                entered_phase3 = true;
             }
-            cs.job_history.push_back(entry);
         }
-        drop(cs);
         self.runtime.state_notify.notify_waiters();
+        if entered_phase3 && !cfg!(test) {
+            crate::hardware_monitor::global_hardware_monitor()
+                .record_phase_sample(3, "3", "GĐ 3: Idle (Thu hồi)", None, 0.0);
+        }
     }
 }
 
@@ -506,11 +883,57 @@ impl Drop for PipelineJobGuard {
     }
 }
 
+/// RAII Guard đánh dấu vòng đời Giai đoạn 2.4 (Phân tích hình ảnh AI & Motion Detection).
+pub struct AiPhaseGuard {
+    runtime: Arc<OsRuntime>,
+    event_id: u64,
+    started_at: Instant,
+    finished: bool,
+}
+
+impl AiPhaseGuard {
+    fn finalize(&mut self, status: &str) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let now_ms = unix_now_ms();
+        let dur_ms = self.started_at.elapsed().as_millis() as u64;
+        {
+            let mut cs = self.runtime.lock_critical();
+            cs.active_ai_analyses = cs.active_ai_analyses.saturating_sub(1);
+            if let Some(ev) = cs.phase_history.iter_mut().find(|e| e.event_id == self.event_id) {
+                ev.status = status.to_string();
+                ev.ended_at_unix_ms = Some(now_ms);
+                ev.duration_ms = Some(dur_ms);
+            }
+        }
+        self.runtime.state_notify.notify_waiters();
+    }
+
+    pub fn finish(mut self, success: bool) {
+        self.finalize(if success { "completed" } else { "failed" });
+    }
+}
+
+impl Drop for AiPhaseGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finalize("completed");
+        }
+    }
+}
+
 /// RAII Guard quản lý vòng đời của một Tiến trình con (Child Process PCB) trong Bảng tiến trình.
-/// Đảm bảo mỗi tiến trình con sau khi `wait()` đều được thu hồi (Reap) khỏi bảng `active_processes`.
+/// Đảm bảo mỗi tiến trình con sau khi `wait()` đều được thu hồi (Reap) khỏi bảng `active_processes`
+/// và đọc chỉ số CPU thực tế từ Kernel (`GetProcessTimes`) trước khi đóng handle.
 pub struct ProcessGuard {
     runtime: Arc<OsRuntime>,
     record_id: u64,
+    phase_event_id: u64,
+    sub_stage: &'static str,
+    program: String,
+    child_handle: Option<win32_proc::ChildHandle>,
     reaped_explicitly: bool,
 }
 
@@ -525,21 +948,109 @@ impl ProcessGuard {
         self.finalize_pcb(state, exit_code);
     }
 
-    fn finalize_pcb(&self, state: ProcessState, exit_code: Option<i32>) {
-        let mut cs = self.runtime.lock_critical();
-        if let Some((mut entry, start)) = cs.active_processes.remove(&self.record_id) {
-            entry.state = state;
-            entry.exit_code = exit_code;
-            entry.duration_ms = Some(start.elapsed().as_millis() as u64);
-            cs.reaped_processes_count += 1;
+    fn finalize_pcb(&mut self, state: ProcessState, exit_code: Option<i32>) {
+        let now_ms = unix_now_ms();
+        let mut elapsed_ms = 1u64;
+        let mut cpu_stats: Option<(u64, f64)> = None;
+        let mut phase_transition_to_3 = false;
+        let phase3_event_id = self.runtime.next_record_id.fetch_add(1, Ordering::Relaxed);
 
-            if cs.pcb_history.len() >= MAX_HISTORY_ENTRIES {
-                cs.pcb_history.pop_front();
+        {
+            let mut cs = self.runtime.lock_critical();
+            if let Some((mut entry, start)) = cs.active_processes.remove(&self.record_id) {
+                elapsed_ms = start.elapsed().as_millis() as u64;
+                if let Some(ref handle) = self.child_handle {
+                    cpu_stats = handle.measure_lifetime_cpu(elapsed_ms);
+                }
+
+                entry.state = state;
+                entry.exit_code = exit_code;
+                entry.duration_ms = Some(elapsed_ms);
+                if let Some((cpu_ms, cpu_pct)) = cpu_stats {
+                    entry.cpu_time_ms = Some(cpu_ms);
+                    entry.cpu_usage_percent = Some(cpu_pct);
+                }
+                cs.reaped_processes_count += 1;
+
+                if cs.pcb_history.len() >= MAX_HISTORY_ENTRIES {
+                    cs.pcb_history.pop_front();
+                }
+                cs.pcb_history.push_back(entry);
             }
-            cs.pcb_history.push_back(entry);
+
+            let phase_status = match state {
+                ProcessState::Reaped => "completed",
+                ProcessState::Failed => "failed",
+                ProcessState::Aborted => "aborted",
+                ProcessState::Running => "active",
+            };
+
+            if let Some(ev) = cs
+                .phase_history
+                .iter_mut()
+                .find(|e| e.event_id == self.phase_event_id)
+            {
+                ev.status = phase_status.to_string();
+                ev.ended_at_unix_ms = Some(now_ms);
+                ev.duration_ms = Some(elapsed_ms);
+                if let Some((_, cpu_pct)) = cpu_stats {
+                    let prev = ev.peak_cpu_percent.unwrap_or(0.0);
+                    if cpu_pct > prev {
+                        ev.peak_cpu_percent = Some(cpu_pct);
+                    }
+                }
+            }
+
+            // Nếu không còn job hay tiến trình con nào hoạt động (ví dụ chạy lẻ không qua PipelineJobGuard)
+            if cs.active_jobs.is_empty() && cs.active_processes.is_empty() {
+                cs.close_active_idle_phases(now_ms);
+                cs.push_phase_event(PhaseEvent {
+                    event_id: phase3_event_id,
+                    stage: 3,
+                    sub_stage: "3".to_string(),
+                    name: "Giai đoạn 3: Hoàn tất xử lý hậu kỳ".to_string(),
+                    program: Some("imwatching-backend (idle)".to_string()),
+                    os_pid: Some(std::process::id()),
+                    status: "active".to_string(),
+                    started_at_unix_ms: now_ms,
+                    ended_at_unix_ms: None,
+                    duration_ms: None,
+                    peak_cpu_percent: None,
+                });
+                phase_transition_to_3 = true;
+            }
         }
-        drop(cs);
+
+        // Giải phóng Win32 kernel handle ngay sau khi đo xong
+        self.child_handle.take();
         self.runtime.state_notify.notify_waiters();
+
+        // Đẩy ngay một mẫu xung CPU vào biểu đồ chuỗi thời gian để đảm bảo ngay cả tiến trình ngắn
+        // như ffprobe (~50-150ms) vẫn hiển thị rõ điểm tăng rồi hạ trên biểu đồ.
+        if !cfg!(test) {
+            let short_label = match self.sub_stage {
+                "2.2" => "2.2 Transcode (ffmpeg)",
+                "2.3" => "2.3 Extract (ffmpeg)",
+                _ => "2.1 Probe (ffprobe)",
+            };
+            let measured_child_cpu = cpu_stats.map(|(_, pct)| pct).unwrap_or(0.0);
+            crate::hardware_monitor::global_hardware_monitor().record_phase_sample(
+                2,
+                self.sub_stage,
+                short_label,
+                Some(self.program.clone()),
+                measured_child_cpu,
+            );
+            if phase_transition_to_3 {
+                crate::hardware_monitor::global_hardware_monitor().record_phase_sample(
+                    3,
+                    "3",
+                    "GĐ 3: Idle (Thu hồi)",
+                    None,
+                    0.0,
+                );
+            }
+        }
     }
 }
 
@@ -560,6 +1071,8 @@ pub struct OsTelemetrySnapshot {
     pub uptime_secs: u64,
     pub shutdown_requested: bool,
     pub current_phase: PhaseTelemetry,
+    /// Lịch sử đầy đủ các giai đoạn HĐH đã đi qua (1 -> 2.1 -> 2.2 -> 2.3 -> 2.4 -> 3).
+    pub phase_history: Vec<PhaseEvent>,
     pub synchronization: SyncTelemetry,
     pub scheduler: SchedulerTelemetry,
     pub process_table: ProcessTableTelemetry,
@@ -723,8 +1236,16 @@ mod tests {
         let snap1 = runtime.snapshot();
         assert_eq!(snap1.current_phase.stage, 1);
         assert_eq!(snap1.current_phase.name, "Giai đoạn 1: Khởi động hệ thống");
+        assert!(snap1.phase_history.iter().any(|p| p.sub_stage == "1"));
 
-        // Giai đoạn 2: Bắt đầu xử lý (Tiến trình con ffmpeg transcode)
+        // Giai đoạn 2.1: Đọc metadata (ffprobe)
+        let probe_guard = runtime.register_process(9998, "ffprobe", "test.mp4");
+        let snap21 = runtime.snapshot();
+        assert_eq!(snap21.current_phase.stage, 2);
+        assert!(snap21.current_phase.name.contains("2.1"));
+        probe_guard.finish(Some(0));
+
+        // Giai đoạn 2.2: Chuyển mã nén (ffmpeg transcode)
         let guard = runtime.register_process(9999, "ffmpeg:transcode", "test.mp4");
         let snap2 = runtime.snapshot();
         assert_eq!(snap2.current_phase.stage, 2);
@@ -739,5 +1260,10 @@ mod tests {
         assert_eq!(snap3.current_phase.name, "Giai đoạn 3: Hoàn tất xử lý hậu kỳ");
         assert_eq!(snap3.process_table.zombie_processes_count, 0);
         assert_eq!(snap3.process_table.active_child_processes.len(), 0);
+        // Lịch sử chuyển giai đoạn phải lưu giữ đầy đủ cả GĐ 1, GĐ 2.1, GĐ 2.2 và GĐ 3
+        assert!(snap3.phase_history.iter().any(|p| p.sub_stage == "1"));
+        assert!(snap3.phase_history.iter().any(|p| p.sub_stage == "2.1"));
+        assert!(snap3.phase_history.iter().any(|p| p.sub_stage == "2.2"));
+        assert!(snap3.phase_history.iter().any(|p| p.sub_stage == "3"));
     }
 }
