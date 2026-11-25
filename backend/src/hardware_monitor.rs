@@ -300,10 +300,14 @@ pub fn global_hardware_monitor() -> Arc<HardwareMonitor> {
                     network_state: None,
                     cached_disks: None,
                     cached_network: None,
-                    last_slow_refresh: Instant::now() - Duration::from_secs(10),
+                    last_slow_refresh: Instant::now()
+                        .checked_sub(Duration::from_secs(10))
+                        .unwrap_or_else(Instant::now),
                     history: VecDeque::with_capacity(MAX_METRIC_SAMPLES),
                     last_report: None,
-                    last_report_time: Instant::now() - Duration::from_secs(10),
+                    last_report_time: Instant::now()
+                        .checked_sub(Duration::from_secs(10))
+                        .unwrap_or_else(Instant::now),
                 }),
                 sampler_started: AtomicBool::new(false),
             })
