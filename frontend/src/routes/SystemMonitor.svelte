@@ -251,7 +251,14 @@
       const { ctx, chartArea, scales } = chart;
       if (!chartArea || !scales.x || latestHistory.length === 0) return;
 
-      ctx.save();
+      const bands: Array<{
+        sub: string;
+        xStart: number;
+        xEnd: number;
+        width: number;
+        style: { fill: string; text: string; tag: string };
+      }> = [];
+
       let runStart = 0;
       while (runStart < latestHistory.length) {
         const sub = latestHistory[runStart].phase_sub_stage || '1';
@@ -272,21 +279,74 @@
             ? chartArea.right
             : (scales.x.getPixelForValue(runEnd) + scales.x.getPixelForValue(runEnd + 1)) / 2;
         const width = Math.max(2, xEnd - xStart);
-        const style = getPhaseBandStyle(sub);
-
-        ctx.fillStyle = style.fill;
-        ctx.fillRect(xStart, chartArea.top, width, chartArea.bottom - chartArea.top);
-
-        // Vẽ nhãn giai đoạn gọn ở mép trên dải màu nếu đủ rộng hoặc là tiểu giai đoạn 2.x
-        if (width >= 26 || sub.startsWith('2.')) {
-          ctx.fillStyle = style.text;
-          ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
-          ctx.textAlign = 'left';
-          ctx.fillText(style.tag, xStart + 4, chartArea.top + 12);
-        }
-
+        bands.push({ sub, xStart, xEnd, width, style: getPhaseBandStyle(sub) });
         runStart = runEnd + 1;
       }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        chartArea.left,
+        chartArea.top,
+        chartArea.right - chartArea.left,
+        chartArea.bottom - chartArea.top
+      );
+      ctx.clip();
+
+      // Pass 1: Vẽ dải nền màu cho từng giai đoạn
+      for (const b of bands) {
+        ctx.fillStyle = b.style.fill;
+        ctx.fillRect(b.xStart, chartArea.top, b.width, chartArea.bottom - chartArea.top);
+      }
+
+      // Pass 2: Vẽ nhãn giai đoạn có chống đè giữa nhiều hàng (lanes)
+      ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+
+      const laneRight = [chartArea.left - 8, chartArea.left - 8, chartArea.left - 8];
+      const boxH = 14;
+      const laneGap = 3;
+
+      for (const b of bands) {
+        if (b.width < 26 && !b.sub.startsWith('2.')) continue;
+
+        const tw = ctx.measureText(b.style.tag).width;
+        const boxW = tw + 8;
+        const baseX = Math.max(chartArea.left + 2, b.xStart + 3);
+        const maxChartX = chartArea.right - boxW - 2;
+        if (maxChartX < chartArea.left) continue;
+
+        let chosenLane = -1;
+        let chosenX = baseX;
+
+        for (let lane = 0; lane < laneRight.length; lane++) {
+          const minX = laneRight[lane] + 6;
+          if (baseX >= minX && baseX <= maxChartX) {
+            chosenLane = lane;
+            chosenX = baseX;
+            break;
+          }
+          // Nếu dải giai đoạn đủ rộng, dịch nhẹ sang phải trong chính dải đó để ở ngay hàng trên
+          const shiftedX = Math.max(baseX, minX);
+          if (shiftedX + boxW <= b.xEnd - 3 && shiftedX <= maxChartX) {
+            chosenLane = lane;
+            chosenX = shiftedX;
+            break;
+          }
+        }
+
+        if (chosenLane === -1) continue;
+
+        const boxY = chartArea.top + 3 + chosenLane * (boxH + laneGap);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.fillRect(chosenX, boxY, boxW, boxH);
+
+        ctx.fillStyle = b.style.text;
+        ctx.fillText(b.style.tag, chosenX + 4, boxY + 10);
+        laneRight[chosenLane] = chosenX + boxW;
+      }
+
       ctx.restore();
     },
   };
@@ -686,7 +746,6 @@
         <div class="tech-card phase-stepper-card">
           <div class="card-head">
             <h3>Lộ trình 3 giai đoạn xử lý HĐH (Lưu vết đầy đủ)</h3>
-            <span class="tag">Lấy mẫu nền 500ms + Xung tiến trình con</span>
           </div>
           <div class="phase-stepper">
             {#each PIPELINE_STAGES as st}
@@ -731,9 +790,6 @@
               </div>
             {/each}
           </div>
-          <p class="phase-note">
-            Giai đoạn 1 (Khởi động) và Giai đoạn 2.1 thường chỉ mất 50–200 ms.
-          </p>
         </div>
 
         <!-- Biểu đồ Sóng Thời Gian Thực -->
@@ -1377,13 +1433,6 @@
   .pill-empty {
     color: #64748b;
     font-weight: 400;
-  }
-
-  .phase-note {
-    margin: 12px 0 0 0;
-    font-size: 12px;
-    color: #94a3b8;
-    line-height: 1.5;
   }
 
   .wave-sub code {

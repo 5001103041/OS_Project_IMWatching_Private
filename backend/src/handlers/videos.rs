@@ -12,6 +12,13 @@ use crate::models::Video;
 use crate::state::AppState;
 
 const DEFAULT_CATEGORY: &str = "QuayCamera";
+const MIN_ANALYSIS_FPS: f64 = 1.0;
+const MAX_ANALYSIS_FPS: f64 = 60.0;
+
+#[derive(serde::Deserialize, Default)]
+pub struct ProcessVideoPayload {
+    pub fps: Option<f64>,
+}
 
 /// POST /api/videos — upload a video (multipart field "file").
 pub async fn upload(
@@ -112,15 +119,41 @@ pub async fn list(State(state): State<Arc<AppState>>, auth: AuthUser) -> AppResu
 }
 
 /// POST /api/videos/:id/process — kick off the background analysis pipeline.
+/// Accepts optional JSON `{ "fps": number }` within [1, 60].
 pub async fn process(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(id): Path<String>,
+    payload: Option<Json<ProcessVideoPayload>>,
 ) -> AppResult<Json<Value>> {
     // Ensure the caller owns the video.
-    let _ = fetch_owned(&state, &auth.0.id, &id).await?;
-    jobs::spawn(state.clone(), id.clone());
-    Ok(Json(json!({ "id": id, "status": "processing" })))
+    let video = fetch_owned(&state, &auth.0.id, &id).await?;
+    if matches!(
+        video.status.as_str(),
+        "transcoding" | "extracting" | "analyzing"
+    ) {
+        return Err(AppError::BadRequest(
+            "Video đang trong quá trình phân tích".into(),
+        ));
+    }
+
+    let requested_fps = payload.and_then(|Json(body)| body.fps);
+    if let Some(fps) = requested_fps {
+        if !fps.is_finite() || fps < MIN_ANALYSIS_FPS || fps > MAX_ANALYSIS_FPS {
+            return Err(AppError::BadRequest(format!(
+                "FPS phân tích phải nằm trong khoảng {} đến {}",
+                MIN_ANALYSIS_FPS as u32, MAX_ANALYSIS_FPS as u32
+            )));
+        }
+    }
+
+    let effective_fps = requested_fps.unwrap_or(state.config.frame_fps).max(0.1);
+    jobs::spawn(state.clone(), id.clone(), requested_fps);
+    Ok(Json(json!({
+        "id": id,
+        "status": "processing",
+        "fps": effective_fps,
+    })))
 }
 
 /// GET /api/videos/:id — single video.

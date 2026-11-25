@@ -24,7 +24,7 @@ const DEFAULT_CATEGORY: &str = "QuayCamera";
 
 /// Spawn the processing pipeline for a video in the background, coordinated by
 /// the OS Worker Pool Semaphore and Ready Queue (`state.os`).
-pub fn spawn(state: Arc<AppState>, video_id: String) {
+pub fn spawn(state: Arc<AppState>, video_id: String, frame_fps_override: Option<f64>) {
     tokio::spawn(async move {
         let job_guard = match state.os.acquire_pipeline_slot(&video_id).await {
             Ok(guard) => guard,
@@ -35,7 +35,7 @@ pub fn spawn(state: Arc<AppState>, video_id: String) {
             }
         };
 
-        match run_pipeline(&state, &video_id).await {
+        match run_pipeline(&state, &video_id, frame_fps_override).await {
             Ok(()) => {
                 job_guard.finish(true);
             }
@@ -48,7 +48,11 @@ pub fn spawn(state: Arc<AppState>, video_id: String) {
     });
 }
 
-async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> {
+async fn run_pipeline(
+    state: &AppState,
+    video_id: &str,
+    frame_fps_override: Option<f64>,
+) -> Result<(), AppError> {
     // Load video row.
     let mut video = sqlx::query_as::<_, Video>("SELECT * FROM videos WHERE id = ?")
         .bind(video_id)
@@ -65,8 +69,12 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
     .execute(&state.db)
     .await?;
 
+    let sample_fps = frame_fps_override
+        .unwrap_or(state.config.frame_fps)
+        .max(0.1);
+
     set_status(&state.db, video_id, "transcoding").await?;
-    tracing::info!("pipeline[{}]: start", video_id);
+    tracing::info!("pipeline[{}]: start (analysis_fps={})", video_id, sample_fps);
 
     let media_dir = state.config.media_dir.clone();
     let config = state.config.clone();
@@ -130,19 +138,24 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
     // --- 3. extract frames ---
     set_status(&state.db, video_id, "extracting").await?;
     let frames_dir = media_dir.join(format!("videos/{}/frames", video_id));
+    // Remove stale frames from any previous run (especially when re-analyzing at a lower FPS).
+    if frames_dir.exists() {
+        let _ = tokio::fs::remove_dir_all(&frames_dir).await;
+    }
     let frame_paths = tokio::task::spawn_blocking({
         let cfg = config.clone();
         let i = final_path.clone();
         let d = frames_dir.clone();
-        move || video::extract_frames(&cfg, &i, &d)
+        move || video::extract_frames(&cfg, &i, &d, sample_fps)
     })
     .await
     .map_err(|e| AppError::Internal(format!("join extract: {e}")))??;
 
     tracing::info!(
-        "pipeline[{}]: extracted {} frames",
+        "pipeline[{}]: extracted {} frames (fps={})",
         video_id,
-        frame_paths.len()
+        frame_paths.len(),
+        sample_fps
     );
 
     // If the original upload (e.g. MediaRecorder webm) had no duration header,
@@ -160,10 +173,7 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
         let final_dur = post_probe
             .map(|p| p.duration_secs)
             .filter(|&d| d > 0.0)
-            .unwrap_or_else(|| {
-                let sample_fps = config.frame_fps.max(0.1);
-                frame_paths.len() as f64 / sample_fps
-            });
+            .unwrap_or_else(|| frame_paths.len() as f64 / sample_fps);
 
         if final_dur > 0.0 {
             let _ = sqlx::query(
@@ -179,12 +189,16 @@ async fn run_pipeline(state: &AppState, video_id: &str) -> Result<(), AppError> 
     // --- 4. analyze each frame ---
     set_status(&state.db, video_id, "analyzing").await?;
     let ai_phase_guard = state.os.begin_ai_analysis_phase(video_id);
-    let fps = config.frame_fps.max(0.1);
+    let fps = sample_fps;
     let frame_interval = 1.0 / fps;
     let mut behavior_counts: std::collections::HashMap<String, u32> =
         std::collections::HashMap::new();
 
-    // Pre-insert all extracted frames with analyzed = 0 so progress polling accurately reflects real progress
+    // Clear previous events/frames so re-analysis starts from a clean slate.
+    let _ = sqlx::query("DELETE FROM detected_events WHERE video_id = ?")
+        .bind(video_id)
+        .execute(&state.db)
+        .await;
     let _ = sqlx::query("DELETE FROM video_frames WHERE video_id = ?")
         .bind(video_id)
         .execute(&state.db)

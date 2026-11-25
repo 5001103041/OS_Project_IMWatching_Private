@@ -16,10 +16,17 @@
     file_size_bytes: number | null;
   }
 
+  const MIN_FPS = 1;
+  const MAX_FPS = 60;
+
   let videos: Video[] = [];
   let loading = true;
   let error = '';
   let pollTimer: number | null = null;
+  let openMenuVideoId: string | null = null;
+  let customFpsInput = '';
+  let customFpsError = '';
+  let submittingVideoId: string | null = null;
 
   onMount(async () => {
     await load();
@@ -45,14 +52,66 @@
     }
   }
 
-  async function analyze(v: Video) {
+  function toggleFpsMenu(videoId: string) {
+    if (openMenuVideoId === videoId) {
+      closeFpsMenu();
+    } else {
+      openMenuVideoId = videoId;
+      customFpsInput = '';
+      customFpsError = '';
+    }
+  }
+
+  function closeFpsMenu() {
+    openMenuVideoId = null;
+    customFpsError = '';
+  }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (!openMenuVideoId) return;
+    const target = e.target as HTMLElement | null;
+    if (!target?.closest('.analyze-popover-scope')) {
+      closeFpsMenu();
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && openMenuVideoId) {
+      closeFpsMenu();
+    }
+  }
+
+  async function analyze(v: Video, fps: number) {
+    if (!Number.isFinite(fps) || fps < MIN_FPS || fps > MAX_FPS) {
+      customFpsError = `Vui lòng nhập số từ ${MIN_FPS} đến ${MAX_FPS} FPS`;
+      return;
+    }
     error = '';
+    customFpsError = '';
+    submittingVideoId = v.id;
     try {
-      await api.post(`/videos/${v.id}/process`);
+      await api.post(`/videos/${v.id}/process`, { fps });
+      closeFpsMenu();
       await load();
     } catch (e: any) {
       error = e.message || 'Không kích hoạt được phân tích';
+    } finally {
+      submittingVideoId = null;
     }
+  }
+
+  function submitCustomFps(v: Video) {
+    const raw = String(customFpsInput ?? '').trim();
+    if (!raw) {
+      customFpsError = `Vui lòng nhập số từ ${MIN_FPS} đến ${MAX_FPS} FPS`;
+      return;
+    }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < MIN_FPS || parsed > MAX_FPS) {
+      customFpsError = `FPS hợp lệ phải từ ${MIN_FPS} đến ${MAX_FPS}`;
+      return;
+    }
+    analyze(v, parsed);
   }
 
   async function remove(v: Video) {
@@ -102,6 +161,8 @@
   }
 </script>
 
+<svelte:window on:click={handleWindowClick} on:keydown={handleWindowKeydown} />
+
 <div class="library">
   <div class="head">
     <h1>Thư viện video</h1>
@@ -126,7 +187,7 @@
   {:else}
     <div class="grid">
       {#each videos as v (v.id)}
-        <div class="card video-card">
+        <div class="card video-card" class:menu-open={openMenuVideoId === v.id}>
           <button class="thumb" on:click={() => onOpen(v.id)}>Xem video</button>
           <div class="meta">
             <div class="name" title={v.final_filename || v.original_filename}>
@@ -139,12 +200,82 @@
               <span>{fmtSize(v.file_size_bytes)}</span>
               <span>{v.duration_secs ? `${Math.round(v.duration_secs)} giây` : ''}</span>
             </div>
-            <div class="actions">
-              <button on:click={() => onOpen(v.id)}>Xem</button>
-              {#if v.status === 'uploaded' || v.status === 'failed'}
-                <button on:click={() => analyze(v)}>Phân tích</button>
+            <div class="actions analyze-popover-scope">
+              <button type="button" on:click={() => onOpen(v.id)}>Xem</button>
+              {#if v.status === 'uploaded' || v.status === 'failed' || v.status === 'completed'}
+                <button
+                  type="button"
+                  class="analyze-btn"
+                  class:open={openMenuVideoId === v.id}
+                  aria-expanded={openMenuVideoId === v.id}
+                  aria-haspopup="true"
+                  disabled={submittingVideoId === v.id}
+                  on:click={() => toggleFpsMenu(v.id)}
+                >
+                  <span>{v.status === 'completed' ? 'Phân tích lại' : 'Phân tích'}</span>
+                  <span class="caret" aria-hidden="true">▾</span>
+                </button>
               {/if}
-              <button class="danger-text" on:click={() => remove(v)}>Xóa</button>
+              <button type="button" class="danger-text" on:click={() => remove(v)}>Xóa</button>
+
+              {#if openMenuVideoId === v.id}
+                <div class="fps-popover" role="dialog" aria-label="Chọn FPS phân tích">
+                  <div class="fps-head">Chọn FPS phân tích</div>
+                  <div class="fps-presets">
+                    <button
+                      type="button"
+                      class="fps-opt"
+                      disabled={submittingVideoId === v.id}
+                      on:click={() => analyze(v, 2)}
+                    >
+                      <span class="fps-val">2 FPS</span>
+                      <span class="fps-hint">Nhanh</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="fps-opt"
+                      disabled={submittingVideoId === v.id}
+                      on:click={() => analyze(v, 15)}
+                    >
+                      <span class="fps-val">15 FPS</span>
+                      <span class="fps-hint">Cân bằng</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="fps-opt"
+                      disabled={submittingVideoId === v.id}
+                      on:click={() => analyze(v, 30)}
+                    >
+                      <span class="fps-val">30 FPS</span>
+                      <span class="fps-hint">Chi tiết</span>
+                    </button>
+                  </div>
+                  <form class="fps-custom" novalidate on:submit|preventDefault={() => submitCustomFps(v)}>
+                    <label class="fps-custom-lbl" for="fps-input-{v.id}">
+                      Tùy chọn ({MIN_FPS}–{MAX_FPS} FPS)
+                    </label>
+                    <div class="fps-custom-row">
+                      <input
+                        id="fps-input-{v.id}"
+                        type="number"
+                        min={MIN_FPS}
+                        max={MAX_FPS}
+                        step="1"
+                        inputmode="decimal"
+                        placeholder="Nhập x ({MIN_FPS}–{MAX_FPS})"
+                        bind:value={customFpsInput}
+                        on:input={() => (customFpsError = '')}
+                      />
+                      <button type="submit" class="fps-go-btn" disabled={submittingVideoId === v.id}>
+                        Chạy
+                      </button>
+                    </div>
+                    {#if customFpsError}
+                      <div class="fps-err">{customFpsError}</div>
+                    {/if}
+                  </form>
+                </div>
+              {/if}
             </div>
           </div>
         </div>
@@ -198,10 +329,14 @@
   }
   .video-card {
     padding: 0;
-    overflow: hidden;
+    overflow: visible;
+    position: relative;
     display: flex;
     flex-direction: column;
     background: var(--surface);
+  }
+  .video-card.menu-open {
+    z-index: 30;
   }
   .thumb {
     height: 120px;
@@ -214,7 +349,7 @@
     background: #0d131f;
     border: none;
     border-bottom: 1px solid var(--border);
-    border-radius: 0;
+    border-radius: var(--radius) var(--radius) 0 0;
     width: 100%;
     cursor: pointer;
   }
@@ -244,13 +379,138 @@
     flex-wrap: wrap;
   }
   .actions {
+    position: relative;
     display: flex;
     gap: 8px;
     margin-top: 4px;
+    flex-wrap: wrap;
   }
   .actions button {
     font-size: 13px;
     padding: 5px 10px;
+  }
+  .analyze-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(37, 99, 235, 0.16);
+    border-color: rgba(59, 130, 246, 0.45);
+    color: #93c5fd;
+  }
+  .analyze-btn:hover,
+  .analyze-btn.open {
+    background: rgba(37, 99, 235, 0.28);
+    border-color: #3b82f6;
+    color: #ffffff;
+  }
+  .analyze-btn .caret {
+    font-size: 11px;
+    transition: transform 0.15s ease;
+  }
+  .analyze-btn.open .caret {
+    transform: rotate(180deg);
+  }
+  .fps-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 40;
+    background: #0f172a;
+    border: 1px solid rgba(59, 130, 246, 0.45);
+    border-radius: 10px;
+    padding: 10px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .fps-head {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #94a3b8;
+  }
+  .fps-presets {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .fps-opt {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 7px 4px;
+    background: #172338;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 7px;
+    color: #f1f5f9;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .fps-opt:hover {
+    background: rgba(37, 99, 235, 0.24);
+    border-color: #3b82f6;
+  }
+  .fps-val {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #f8fafc;
+  }
+  .fps-hint {
+    font-size: 10px;
+    color: #94a3b8;
+  }
+  .fps-custom {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+  }
+  .fps-custom-lbl {
+    font-size: 11px;
+    color: #cbd5e1;
+    font-weight: 500;
+  }
+  .fps-custom-row {
+    display: flex;
+    gap: 6px;
+    align-items: stretch;
+  }
+  .fps-custom-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    font-size: 12px;
+    background: #131d31;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 6px;
+    color: #f8fafc;
+  }
+  .fps-custom-row input:focus {
+    outline: none;
+    border-color: #3b82f6;
+  }
+  .fps-go-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+    white-space: nowrap;
+  }
+  .fps-go-btn:hover {
+    background: #1d4ed8;
+  }
+  .fps-err {
+    font-size: 11px;
+    color: #ff8a7a;
+    line-height: 1.35;
   }
   .danger-text {
     background: transparent;

@@ -181,13 +181,18 @@ pub fn transcode_to_mp4(config: &Config, input: &Path, out: &Path) -> Result<()>
     Ok(())
 }
 
-/// Extract frames from a video at the configured fps into `out_dir`.
+/// Extract frames from a video at `frame_fps` into `out_dir`.
 /// Files are named `frame_%05d.jpg` (1-based by FFmpeg).
 /// Returns the list of produced frame paths in order.
-pub fn extract_frames(config: &Config, input: &Path, out_dir: &Path) -> Result<Vec<PathBuf>> {
+pub fn extract_frames(
+    config: &Config,
+    input: &Path,
+    out_dir: &Path,
+    frame_fps: f64,
+) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(out_dir).ok();
 
-    let fps = config.frame_fps.max(0.1);
+    let fps = frame_fps.max(0.1);
     let vf = format!("fps={}", fps);
 
     let os_rt = crate::os_runtime::global();
