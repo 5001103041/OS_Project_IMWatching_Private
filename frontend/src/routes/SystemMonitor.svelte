@@ -169,7 +169,6 @@
   let loading = true;
   let error = '';
   let pollInterval: number | null = null;
-  let chartFocus: 'all' | 'cpu_only' = 'cpu_only';
 
   let streamCanvas: HTMLCanvasElement | undefined;
   let streamChart: Chart | null = null;
@@ -227,15 +226,6 @@
         fetchMetrics();
       });
     }
-  }
-
-  function setChartFocus(mode: 'all' | 'cpu_only') {
-    chartFocus = mode;
-    if (streamChart) {
-      streamChart.destroy();
-      streamChart = null;
-    }
-    tick().then(updateWaveChart);
   }
 
   function getPhaseBandStyle(sub: string): { fill: string; text: string; tag: string } {
@@ -318,7 +308,7 @@
       streamChart.data.datasets[0].data = appCpuData;
       (streamChart.data.datasets[0] as any).pointRadius = pointRadii;
       streamChart.data.datasets[1].data = sysCpuData;
-      if (chartFocus === 'all' && streamChart.data.datasets[2]) {
+      if (streamChart.data.datasets[2]) {
         streamChart.data.datasets[2].data = ramData;
       }
       streamChart.update('none');
@@ -347,14 +337,11 @@
         borderColor: '#38bdf8',
         backgroundColor: 'rgba(56, 189, 248, 0.06)',
         tension: 0.25,
-        fill: chartFocus === 'cpu_only',
+        fill: false,
         borderWidth: 1.6,
         pointRadius: 0,
       },
-    ];
-
-    if (chartFocus === 'all') {
-      datasets.push({
+      {
         label: 'Bộ nhớ RAM (%)',
         data: ramData,
         borderColor: '#a855f7',
@@ -364,8 +351,8 @@
         fill: false,
         borderWidth: 1.5,
         pointRadius: 0,
-      });
-    }
+      },
+    ];
 
     streamChart = new Chart(ctx, {
       type: 'line',
@@ -730,18 +717,22 @@
                 </div>
                 <div class="pill-title">{st.title}</div>
                 <div class="pill-meta">
-                  <span>Thời lượng: {ev ? formatDuration(ev.duration_ms) : '—'}</span>
-                  {#if ev?.peak_cpu_percent != null}
-                    <span class="pill-cpu">CPU: {ev.peak_cpu_percent}%</span>
-                  {/if}
+                  <div class="pill-metric">
+                    <span class="pill-k">Thời gian</span>
+                    <span class="pill-v">{ev ? formatDuration(ev.duration_ms) : '—'}</span>
+                  </div>
+                  <div class="pill-metric">
+                    <span class="pill-k">CPU</span>
+                    <span class="pill-v" class:pill-cpu={ev?.peak_cpu_percent != null} class:pill-empty={ev?.peak_cpu_percent == null}>
+                      {ev?.peak_cpu_percent != null ? `${ev.peak_cpu_percent}%` : '—'}
+                    </span>
+                  </div>
                 </div>
               </div>
             {/each}
           </div>
           <p class="phase-note">
-            Giai đoạn 1 (Khởi động) và Giai đoạn 2.1 (<code>ffprobe</code> đọc header tệp, thường chỉ mất 50–200 ms)
-            được máy chủ ghi nhận liên tục vào bộ đệm vòng <code>phase_history</code> ngay từ lúc khởi động để người dùng
-            vẫn quan sát đầy đủ kể cả khi chuyển sang Chế độ kỹ thuật muộn hơn.
+            Giai đoạn 1 (Khởi động) và Giai đoạn 2.1 thường chỉ mất 50–200 ms.
           </p>
         </div>
 
@@ -749,28 +740,12 @@
         <div class="tech-card wave-card">
           <div class="card-head wave-head">
             <div>
-              <h3>Biểu đồ tải CPU theo giai đoạn tiến trình</h3>
+              <h3>Biểu đồ tải CPU &amp; RAM theo giai đoạn tiến trình</h3>
               <span class="wave-sub">
                 Tách riêng <strong>CPU ứng dụng + ffprobe/ffmpeg</strong> (đo trực tiếp qua <code>GetProcessTimes</code>) khỏi nhiễu nền hệ điều hành
               </span>
             </div>
             <div class="chart-controls">
-              <button
-                type="button"
-                class="mini-toggle"
-                class:active={chartFocus === 'cpu_only'}
-                on:click={() => setChartFocus('cpu_only')}
-              >
-                Tập trung CPU
-              </button>
-              <button
-                type="button"
-                class="mini-toggle"
-                class:active={chartFocus === 'all'}
-                on:click={() => setChartFocus('all')}
-              >
-                CPU + RAM
-              </button>
               <span class="tag">60 giây gần nhất (0.5s/mẫu)</span>
             </div>
           </div>
@@ -1184,22 +1159,28 @@
 
   /* ================= Engineer Mode Styling ================= */
   .telemetry-bar {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 0.75fr 1.65fr 0.9fr 1.15fr 0.95fr;
     gap: 12px;
     margin-bottom: 20px;
+  }
+
+  @media (max-width: 1120px) {
+    .telemetry-bar {
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    }
   }
 
   .tele-item {
     background: #0f172a;
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    padding: 10px 14px;
+    border-radius: 10px;
+    padding: 12px 16px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    flex: 1;
-    min-width: 140px;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
   }
 
   .tele-item .k {
@@ -1208,18 +1189,20 @@
     color: #64748b;
     text-transform: uppercase;
     letter-spacing: 0.5px;
+    white-space: nowrap;
   }
 
   .tele-item .v {
     font-size: 14px;
     font-weight: 700;
+    line-height: 1.35;
   }
 
   .tech-card {
     background: #0f172a;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
-    padding: 20px;
+    padding: 20px 22px;
     margin-bottom: 20px;
   }
 
@@ -1227,6 +1210,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
     margin-bottom: 16px;
   }
 
@@ -1240,10 +1225,12 @@
   .tag {
     background: rgba(59, 130, 246, 0.15);
     color: #60a5fa;
-    padding: 4px 8px;
+    padding: 5px 10px;
     border-radius: 6px;
     font-size: 11px;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .canvas-container {
@@ -1255,10 +1242,10 @@
   .phase-stepper {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px;
   }
 
-  @media (max-width: 1100px) {
+  @media (max-width: 1180px) {
     .phase-stepper {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
@@ -1273,11 +1260,12 @@
   .phase-pill {
     background: #131d31;
     border: 1px solid rgba(148, 163, 184, 0.14);
-    border-radius: 8px;
-    padding: 10px 11px;
+    border-radius: 10px;
+    padding: 12px 13px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 8px;
+    min-width: 0;
     transition: border-color 0.2s ease, background 0.2s ease;
   }
 
@@ -1315,6 +1303,7 @@
     font-size: 11px;
     font-weight: 700;
     color: #38bdf8;
+    white-space: nowrap;
   }
 
   .phase-pill.active .pill-code {
@@ -1329,6 +1318,8 @@
     font-size: 10px;
     font-weight: 600;
     color: #94a3b8;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .phase-pill.active .pill-state {
@@ -1340,20 +1331,42 @@
   }
 
   .pill-title {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
     color: #e2e8f0;
-    line-height: 1.3;
+    line-height: 1.35;
+    min-height: 34px;
   }
 
   .pill-meta {
     display: flex;
-    justify-content: space-between;
-    gap: 6px;
-    font-size: 11px;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.12);
+    font-size: 11.5px;
     color: #94a3b8;
-    font-family: monospace;
-    margin-top: 2px;
+  }
+
+  .pill-metric {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+  .pill-k {
+    color: #94a3b8;
+  }
+
+  .pill-v {
+    color: #e2e8f0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
 
   .pill-cpu {
@@ -1361,14 +1374,18 @@
     font-weight: 600;
   }
 
+  .pill-empty {
+    color: #64748b;
+    font-weight: 400;
+  }
+
   .phase-note {
     margin: 12px 0 0 0;
     font-size: 12px;
     color: #94a3b8;
-    line-height: 1.45;
+    line-height: 1.5;
   }
 
-  .phase-note code,
   .wave-sub code {
     background: rgba(30, 41, 59, 0.9);
     color: #7dd3fc;
@@ -1378,8 +1395,7 @@
   }
 
   .wave-head {
-    flex-wrap: wrap;
-    gap: 12px;
+    align-items: flex-start;
   }
 
   .wave-sub {
@@ -1398,24 +1414,6 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-  }
-
-  .mini-toggle {
-    background: #1e293b;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: #94a3b8;
-    padding: 4px 10px;
-    border-radius: 6px;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s ease;
-  }
-
-  .mini-toggle.active {
-    background: rgba(249, 115, 22, 0.2);
-    border-color: rgba(249, 115, 22, 0.6);
-    color: #fdba74;
   }
 
   .cpu-pill {
@@ -1560,6 +1558,8 @@
   .sc-item {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
     font-size: 12px;
   }
 
@@ -1570,6 +1570,7 @@
   .sc-fn {
     font-family: monospace;
     color: #f59e0b;
+    text-align: right;
   }
 
   /* Helper text colors */

@@ -102,15 +102,26 @@ echo ======================================================================
 echo.
 
 REM 7. Khoi dong Backend trong cua so rieng (dung /D de ho tro duong dan co dau cach)
-echo [*] Dang khoi dong Backend Server tai port 8080...
-start "IMWatching - Backend (Port 8080)" /D "%ROOT_DIR%backend" cmd /k cargo run
-
-REM Cho 3 giay de Backend khoi tao DB va lang nghe port
-timeout /t 3 /nobreak >nul
+powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/api/health' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
+if %errorlevel% equ 0 (
+    echo [*] Backend Server da dang chay san tai port 8080.
+) else (
+    echo [*] Dang khoi dong Backend Server tai port 8080...
+    start "IMWatching - Backend (Port 8080)" /D "%ROOT_DIR%backend" cmd /k cargo run
+)
 
 REM 8. Khoi dong Frontend trong cua so rieng
 echo [*] Dang khoi dong Frontend Web Server tai port 5173...
 start "IMWatching - Frontend (Port 5173)" /D "%ROOT_DIR%frontend" cmd /k npm run dev
+
+REM 9. Cho Backend san sang (port 8080) truoc khi mo trinh duyet de tranh loi proxy ECONNREFUSED
+echo [*] Dang cho Backend san sang tai http://127.0.0.1:8080 ...
+powershell -NoProfile -Command "$deadline = (Get-Date).AddSeconds(180); while ((Get-Date) -lt $deadline) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/api/health' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; Start-Sleep -Seconds 2 }; exit 1"
+if %errorlevel% neq 0 (
+    echo   -^> [CANH BAO] Backend chua phan hoi sau 180 giay. Hay kiem tra cua so Backend.
+) else (
+    echo   -^> Backend da san sang!
+)
 
 REM Cho 2 giay de Vite san sang
 timeout /t 2 /nobreak >nul
