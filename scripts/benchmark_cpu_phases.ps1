@@ -4,7 +4,7 @@
     Du an: IMWatching - AI Video Behavior Analysis System
 
 .DESCRIPTION
-    Script nay tu dong lay mau hieu nang tai nguyen he thong moi 1 giay:
+    Script nay tu dong lay mau hieu nang tai nguyen he thong moi 500ms (mac dinh):
     - Giai doan 1: Khi mo may / Khoi dong server (Idle Baseline)
     - Giai doan 2: Khi chay xu ly video (Workload: ffprobe -> ffmpeg transcode -> ffmpeg extract -> AI)
     - Giai doan 3: Khi hoan tat xu ly / Thu hoi tai nguyen (Resources Reaped, Zombie = 0)
@@ -258,7 +258,7 @@ try {
 
             Write-Host ""
             Write-Host "--- [GIAI DOAN $p]: $pName ---" -ForegroundColor Yellow
-            Write-Host "  - So mau do: $($pSamples.Count) giay"
+            Write-Host "  - So mau do: $($pSamples.Count) mau (~$([Math]::Round($pSamples.Count * $IntervalMs / 1000, 1)) giay)"
             Write-Host "  - CPU Backend: Min = $($minCpu)% | Max = $($maxCpu)% | Average = $($avgCpu)%" -ForegroundColor Green
             Write-Host "  - Bo nho RAM:  Average = $($avgMem) MB | Peak = $($maxMem) MB"
             Write-Host "  - So luong OS: Average = $($avgThreads) threads (Tokio Pool)"

@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { Chart, registerables } from 'chart.js';
   import { api } from './api';
+  import { theme } from './themeStore';
 
   Chart.register(...registerables);
 
@@ -103,6 +104,7 @@
       return '#ef4444';
     });
 
+    const isLight = $theme === 'light';
     const ctx = chartCanvas.getContext('2d');
     if (!ctx) return;
 
@@ -124,7 +126,7 @@
             type: 'line',
             label: 'Ngưỡng an toàn (70)',
             data: [70, 70, 70, 70],
-            borderColor: 'rgba(255, 255, 255, 0.35)',
+            borderColor: isLight ? 'rgba(15, 23, 42, 0.35)' : 'rgba(255, 255, 255, 0.35)',
             borderDash: [5, 4],
             borderWidth: 1.5,
             pointRadius: 0,
@@ -140,23 +142,23 @@
           x: {
             min: 0,
             max: 100,
-            grid: { color: 'rgba(255,255,255,0.06)' },
+            grid: { color: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)' },
             ticks: {
-              color: '#94a3b8',
+              color: isLight ? '#475569' : '#94a3b8',
               callback: (val) => `${val}`,
             },
           },
           y: {
             grid: { display: false },
             ticks: {
-              color: '#e2e8f0',
-              font: { weight: '600', size: 12 },
+              color: isLight ? '#0f172a' : '#e2e8f0',
+              font: { weight: 600, size: 12 },
             },
           },
         },
         plugins: {
           legend: {
-            labels: { color: '#cbd5e1', font: { size: 12 }, boxWidth: 14 },
+            labels: { color: isLight ? '#334155' : '#cbd5e1', font: { size: 12 }, boxWidth: 14 },
           },
           tooltip: {
             callbacks: {
@@ -166,6 +168,10 @@
         },
       },
     });
+  }
+
+  $: if ($theme && evaluation && chartCanvas) {
+    renderChart();
   }
 
   function getPillarStatus(pillar: HardwarePillarEvaluation) {
@@ -333,20 +339,20 @@
 
 <style>
   .advisor-box {
-    background: #0f172a;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--panel-bg);
+    border: 1px solid var(--subtle-border);
     border-radius: 12px;
     padding: 20px;
     margin: 16px 0;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    color: #e2e8f0;
+    box-shadow: var(--shadow-card);
+    color: var(--text-body);
   }
 
   .advisor-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-bottom: 1px solid var(--subtle-border);
     padding-bottom: 14px;
     margin-bottom: 16px;
     flex-wrap: wrap;
@@ -357,13 +363,13 @@
     margin: 0;
     font-size: 1.15rem;
     font-weight: 700;
-    color: #f8fafc;
+    color: var(--text-strong);
   }
 
   .subtitle {
     margin: 4px 0 0 0;
     font-size: 0.82rem;
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .overall-badge {
@@ -372,8 +378,8 @@
     align-items: center;
     padding: 6px 14px;
     border-radius: 8px;
-    background: rgba(30, 41, 59, 0.7);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--panel-card);
+    border: 1px solid var(--border);
   }
 
   .overall-badge.good {
@@ -389,17 +395,17 @@
   .score-num {
     font-size: 1.5rem;
     font-weight: 800;
-    color: #22c55e;
+    color: var(--ok);
     line-height: 1;
   }
 
   .overall-badge.warn .score-num {
-    color: #eab308;
+    color: var(--warn);
   }
 
   .score-label {
     font-size: 0.72rem;
-    color: #94a3b8;
+    color: var(--text-muted);
     margin-top: 2px;
   }
 
@@ -407,12 +413,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 16px;
-    background: #1e293b;
+    background: var(--panel-card);
     padding: 10px 14px;
     border-radius: 8px;
     font-size: 0.85rem;
     margin-bottom: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--subtle-border-2);
   }
 
   .file-summary .item {
@@ -422,60 +428,60 @@
   }
 
   .file-summary .lbl {
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .file-summary .val {
-    color: #f1f5f9;
+    color: var(--text-title);
   }
 
   .file-summary .val.bold {
     font-weight: 600;
-    color: #38bdf8;
+    color: var(--accent-blue);
   }
 
   .system-eval-banner {
-    background: rgba(30, 41, 59, 0.5);
+    background: var(--panel-card);
     border-left: 4px solid #22c55e;
     border-radius: 6px;
     padding: 10px 14px;
     margin-bottom: 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
-    border-right: 1px solid rgba(255, 255, 255, 0.05);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--subtle-border-2);
+    border-right: 1px solid var(--subtle-border-2);
+    border-bottom: 1px solid var(--subtle-border-2);
   }
 
   .system-eval-banner.has-warn {
     border-left-color: #eab308;
-    background: rgba(234, 179, 8, 0.06);
+    background: rgba(234, 179, 8, 0.08);
   }
 
   .banner-title {
     font-size: 0.88rem;
     font-weight: 600;
-    color: #f8fafc;
+    color: var(--text-strong);
     margin-bottom: 2px;
   }
 
   .banner-desc {
     font-size: 0.8rem;
-    color: #94a3b8;
+    color: var(--text-muted);
     line-height: 1.4;
   }
 
   /* Biểu đồ */
   .chart-container {
-    background: #1e293b;
+    background: var(--panel-card);
     border-radius: 8px;
     padding: 14px 16px;
     margin-bottom: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--subtle-border-2);
   }
 
   .chart-title {
     font-size: 0.88rem;
     font-weight: 600;
-    color: #cbd5e1;
+    color: var(--text-soft);
     margin-bottom: 10px;
   }
 
@@ -492,7 +498,7 @@
   .specs-title {
     font-size: 0.95rem;
     font-weight: 600;
-    color: #f8fafc;
+    color: var(--text-strong);
     margin: 0 0 10px 0;
   }
 
@@ -509,8 +515,8 @@
   }
 
   .rec-card {
-    background: #1e293b;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--panel-card);
+    border: 1px solid var(--subtle-border-2);
     border-radius: 8px;
     padding: 12px 14px;
     display: flex;
@@ -527,7 +533,7 @@
   .rec-name {
     font-size: 0.92rem;
     font-weight: 700;
-    color: #f1f5f9;
+    color: var(--text-title);
   }
 
   .rec-status {
@@ -540,19 +546,19 @@
 
   .rec-status.status-good {
     background: rgba(34, 197, 94, 0.15);
-    color: #4ade80;
+    color: var(--ok-text);
     border: 1px solid rgba(34, 197, 94, 0.3);
   }
 
   .rec-status.status-ok {
     background: rgba(234, 179, 8, 0.15);
-    color: #facc15;
+    color: var(--warn-text);
     border: 1px solid rgba(234, 179, 8, 0.3);
   }
 
   .rec-status.status-warn {
     background: rgba(239, 68, 68, 0.15);
-    color: #f87171;
+    color: var(--danger-text);
     border: 1px solid rgba(239, 68, 68, 0.3);
   }
 
@@ -564,21 +570,21 @@
   }
 
   .spec-lbl {
-    color: #94a3b8;
+    color: var(--text-muted);
     flex-shrink: 0;
   }
 
   .spec-val {
-    color: #cbd5e1;
+    color: var(--text-soft);
     font-weight: 500;
     word-break: break-word;
   }
 
   .rec-advice {
     font-size: 0.8rem;
-    color: #94a3b8;
+    color: var(--text-muted);
     line-height: 1.4;
-    border-top: 1px dashed rgba(255, 255, 255, 0.06);
+    border-top: 1px dashed var(--subtle-border);
     padding-top: 6px;
   }
 
@@ -589,7 +595,7 @@
     gap: 10px;
     margin-top: 18px;
     padding-top: 14px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-top: 1px solid var(--subtle-border);
   }
 
   .primary-btn {
@@ -610,8 +616,8 @@
 
   .monitor-btn {
     background: transparent;
-    color: #38bdf8;
-    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: var(--accent-blue);
+    border: 1px solid rgba(56, 189, 248, 0.45);
     padding: 9px 16px;
     border-radius: 6px;
     font-size: 0.85rem;
@@ -620,13 +626,13 @@
   }
 
   .monitor-btn:hover {
-    background: rgba(56, 189, 248, 0.08);
+    background: rgba(56, 189, 248, 0.1);
   }
 
   .ghost-btn {
     background: transparent;
-    color: #94a3b8;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
     padding: 9px 16px;
     border-radius: 6px;
     font-size: 0.85rem;
@@ -635,8 +641,8 @@
   }
 
   .ghost-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.05);
-    color: #f1f5f9;
+    background: var(--hover-bg);
+    color: var(--text-title);
   }
 
   .primary-btn:disabled,

@@ -15,6 +15,8 @@ use crate::state::AppState;
 
 pub const SETTING_VISION_MODEL: &str = "vision_model";
 pub const SETTING_CHAT_MODEL: &str = "chat_model";
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
+pub const ALT_GEMINI_MODEL: &str = "gemini-4-hydrogen";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Provider {
@@ -37,120 +39,45 @@ pub enum ModelKind {
     Chat,
 }
 
+/// Returns true if a stored model ID belongs to deprecated/removed models
+/// and should automatically migrate to `DEFAULT_GEMINI_MODEL`.
+pub fn is_deprecated_model(id: &str) -> bool {
+    let bare = id.trim().strip_prefix("models/").unwrap_or(id.trim()).to_ascii_lowercase();
+    if bare.is_empty() {
+        return true;
+    }
+    if bare == DEFAULT_GEMINI_MODEL || bare == ALT_GEMINI_MODEL {
+        return false;
+    }
+    true
+}
+
 /// Registry of selectable models. Users can choose any of these in the UI.
 /// Vision models MUST be multimodal; chat models may be text-only.
-/// IDs verified against each provider's live `/models` endpoint.
 pub fn presets() -> Vec<ModelPreset> {
     vec![
-        // ---- Vision (multimodal) — Gemini (Google) ----
         ModelPreset {
-            id: "gemini-3.8-flash".into(),
-            label: "Gemini 3.8 Flash (Google · Mới nhất & Toàn diện)".into(),
+            id: DEFAULT_GEMINI_MODEL.into(),
+            label: "Gemini 3.5 Flash Lite (Google · Nhanh & ổn định · Mặc định)".into(),
             provider: Provider::Gemini,
             kind: ModelKind::Vision,
         },
         ModelPreset {
-            id: "gemini-3.7-flash".into(),
-            label: "Gemini 3.7 Flash (Google · Đa năng)".into(),
+            id: ALT_GEMINI_MODEL.into(),
+            label: "Gemini 4 Hydrogen (Google · Thế hệ mới)".into(),
             provider: Provider::Gemini,
             kind: ModelKind::Vision,
         },
         ModelPreset {
-            id: "gemini-3.6-flash".into(),
-            label: "Gemini 3.6 Flash (Google)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "gemini-3.5-flash".into(),
-            label: "Gemini 3.5 Flash (Google)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "gemini-3.5-flash-lite".into(),
-            label: "Gemini 3.5 Flash Lite (Google · Siêu rẻ & nhanh)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "gemini-3.1-flash-lite".into(),
-            label: "Gemini 3.1 Flash Lite (Google · Siêu rẻ)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "gemini-2.5-flash".into(),
-            label: "Gemini 2.5 Flash (Google)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "gemini-2.5-flash-lite".into(),
-            label: "Gemini 2.5 Flash Lite (Google · Tiết kiệm)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Vision,
-        },
-        // ---- Vision (multimodal) — Qwen (Alibaba) ----
-        ModelPreset {
-            id: "Qwen/Qwen3.7-Flash".into(),
-            label: "Qwen 3.7 Flash Vision (Alibaba · Tiết kiệm & nhanh)".into(),
-            provider: Provider::CommandCode,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "Qwen/Qwen3.8-Omni-Flash".into(),
-            label: "Qwen 3.8 Omni Flash Vision (Alibaba · Đa phương thức)".into(),
-            provider: Provider::CommandCode,
-            kind: ModelKind::Vision,
-        },
-        ModelPreset {
-            id: "deepseek/deepseek-v4-flash-vision-exp".into(),
-            label: "DeepSeek V4 Flash Vision (DeepSeek · Tối ưu)".into(),
-            provider: Provider::CommandCode,
-            kind: ModelKind::Vision,
-        },
-        // ---- Chat (text) — Gemini, Qwen, DeepSeek & Ling ----
-        ModelPreset {
-            id: "gemini-3.8-flash".into(),
-            label: "Gemini 3.8 Flash (Google · Thông minh nhất)".into(),
+            id: DEFAULT_GEMINI_MODEL.into(),
+            label: "Gemini 3.5 Flash Lite (Google · Nhanh & ổn định · Mặc định)".into(),
             provider: Provider::Gemini,
             kind: ModelKind::Chat,
         },
         ModelPreset {
-            id: "gemini-3.5-flash-lite".into(),
-            label: "Gemini 3.5 Flash Lite (Google · Siêu rẻ)".into(),
+            id: ALT_GEMINI_MODEL.into(),
+            label: "Gemini 4 Hydrogen (Google · Thế hệ mới)".into(),
             provider: Provider::Gemini,
-            kind: ModelKind::Chat,
-        },
-        ModelPreset {
-            id: "gemini-3.1-flash-lite".into(),
-            label: "Gemini 3.1 Flash Lite (Google · Rẻ nhất)".into(),
-            provider: Provider::Gemini,
-            kind: ModelKind::Chat,
-        },
-        ModelPreset {
-            id: "Qwen/Qwen3.8-Flash".into(),
-            label: "Qwen 3.8 Flash (Alibaba · Phản hồi nhanh)".into(),
-            provider: Provider::CommandCode,
-            kind: ModelKind::Chat,
-        },
-        ModelPreset {
-            id: "Qwen/Qwen3.7-Flash".into(),
-            label: "Qwen 3.7 Flash (Alibaba · Tiết kiệm)".into(),
-            provider: Provider::CommandCode,
-            kind: ModelKind::Chat,
-        },
-        ModelPreset {
-            id: "deepseek/deepseek-v4-flash".into(),
-            label: "DeepSeek V4 Flash (DeepSeek · Siêu rẻ)".into(),
-            provider: Provider::CommandCode,
-            kind: ModelKind::Chat,
-        },
-        ModelPreset {
-            id: "inclusionai/ling-3.0-flash-sante:free".into(),
-            label: "Ling 3.0 Flash (InclusionAI · Miễn phí)".into(),
-            provider: Provider::CommandCode,
             kind: ModelKind::Chat,
         },
     ]
@@ -165,12 +92,22 @@ pub struct ResolvedAi {
     pub model: String,
 }
 
-/// Resolve the vision channel (env defaults unless a user choice overrides).
+async fn resolve_effective_setting(db: &SqlitePool, key: &str) -> String {
+    match get_setting(db, key).await {
+        Some(saved) if !is_deprecated_model(&saved) => saved,
+        _ => {
+            let _ = set_setting(db, key, DEFAULT_GEMINI_MODEL).await;
+            DEFAULT_GEMINI_MODEL.to_string()
+        }
+    }
+}
+
+/// Resolve the vision channel (defaults/migrates to `gemini-4-hydrogen`).
 pub async fn resolve_vision(state: &AppState) -> ResolvedAi {
-    let preset_id = get_setting(&state.db, SETTING_VISION_MODEL).await;
+    let preset_id = resolve_effective_setting(&state.db, SETTING_VISION_MODEL).await;
     resolve_channel(
         state,
-        preset_id.as_deref(),
+        Some(preset_id.as_str()),
         ModelKind::Vision,
         &state.config.ai_base_url,
         &state.config.ai_api_key,
@@ -179,12 +116,12 @@ pub async fn resolve_vision(state: &AppState) -> ResolvedAi {
     )
 }
 
-/// Resolve the chat channel.
+/// Resolve the chat channel (defaults/migrates to `gemini-4-hydrogen`).
 pub async fn resolve_chat(state: &AppState) -> ResolvedAi {
-    let preset_id = get_setting(&state.db, SETTING_CHAT_MODEL).await;
+    let preset_id = resolve_effective_setting(&state.db, SETTING_CHAT_MODEL).await;
     resolve_channel(
         state,
-        preset_id.as_deref(),
+        Some(preset_id.as_str()),
         ModelKind::Chat,
         &state.config.chat_base_url,
         &state.config.chat_api_key,
@@ -202,8 +139,6 @@ fn resolve_channel(
     default_model: &str,
     enabled: bool,
 ) -> ResolvedAi {
-    // If the user chose a model, resolve its provider (preset first, then a
-    // heuristic for models picked live from the provider's /models list).
     if let Some(id) = preset_id {
         let provider = presets()
             .into_iter()
@@ -213,10 +148,14 @@ fn resolve_channel(
 
         if let Some(provider) = provider {
             let (url, key) = match provider {
-                Provider::Gemini => (
-                    "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
-                    state.config.ai_api_key.clone(),
-                ),
+                Provider::Gemini => {
+                    let gemini_url = if !state.config.ai_base_url.trim().is_empty() {
+                        state.config.ai_base_url.clone()
+                    } else {
+                        "https://generativelanguage.googleapis.com/v1beta/openai".to_string()
+                    };
+                    (gemini_url, state.config.ai_api_key.clone())
+                }
                 Provider::CommandCode => (
                     state.config.commandcode_base_url.clone(),
                     state.config.commandcode_api_key.clone(),
@@ -231,12 +170,17 @@ fn resolve_channel(
         }
     }
 
-    // Otherwise fall back to env defaults.
+    // Fallback to env default (or gemini-4-hydrogen if legacy/empty).
+    let effective_default = if is_deprecated_model(default_model) {
+        DEFAULT_GEMINI_MODEL
+    } else {
+        default_model
+    };
     ResolvedAi {
         enabled: enabled && !default_url.trim().is_empty(),
         base_url: default_url.to_string(),
         api_key: default_key.to_string(),
-        model: default_model.to_string(),
+        model: effective_default.to_string(),
     }
 }
 
@@ -281,8 +225,8 @@ pub async fn set_setting(db: &SqlitePool, key: &str, value: &str) -> Result<(), 
 
 /// JSON representation for the settings page.
 pub async fn config_json(state: &AppState) -> serde_json::Value {
-    let vision = get_setting(&state.db, SETTING_VISION_MODEL).await;
-    let chat = get_setting(&state.db, SETTING_CHAT_MODEL).await;
+    let vision = resolve_effective_setting(&state.db, SETTING_VISION_MODEL).await;
+    let chat = resolve_effective_setting(&state.db, SETTING_CHAT_MODEL).await;
 
     serde_json::json!({
         "vision_model": vision,
@@ -366,23 +310,29 @@ async fn fetch_models(base_url: &str, api_key: &str) -> Vec<String> {
     }
 }
 
-/// List available models from every configured provider.
+/// List available models from the configured Gemini endpoint (excluding deprecated legacy models).
 pub async fn available_models(state: &AppState) -> serde_json::Value {
-    let (gemini, commandcode) = tokio::join!(
-        fetch_models(
-            "https://generativelanguage.googleapis.com/v1beta/openai",
-            &state.config.ai_api_key,
-        ),
-        fetch_models(
-            &state.config.commandcode_base_url,
-            &state.config.commandcode_api_key,
-        ),
-    );
+    let gemini_url = if !state.config.ai_base_url.trim().is_empty() {
+        state.config.ai_base_url.as_str()
+    } else {
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+    };
+    let mut gemini: Vec<String> = fetch_models(gemini_url, &state.config.ai_api_key)
+        .await
+        .into_iter()
+        .map(|m| m.strip_prefix("models/").unwrap_or(&m).to_string())
+        .filter(|m| !is_deprecated_model(m))
+        .collect();
+    if gemini.is_empty() && !state.config.ai_api_key.trim().is_empty() {
+        gemini.push(DEFAULT_GEMINI_MODEL.to_string());
+    }
+    gemini.sort();
+    gemini.dedup();
 
     serde_json::json!({
         "gemini": gemini,
-        "commandcode": commandcode,
+        "commandcode": Vec::<String>::new(),
         "gemini_configured": !state.config.ai_api_key.trim().is_empty(),
-        "commandcode_configured": !state.config.commandcode_base_url.trim().is_empty(),
+        "commandcode_configured": false,
     })
 }

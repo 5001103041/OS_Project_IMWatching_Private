@@ -101,7 +101,7 @@
   .info-banner {
     background: rgba(212, 160, 23, 0.15);
     border: 1px solid rgba(212, 160, 23, 0.35);
-    color: #f7c96a;
+    color: var(--warn-text);
     padding: 10px 12px;
     border-radius: var(--radius);
     margin-top: 12px;
@@ -110,7 +110,7 @@
   }
   .error {
     background: rgba(231, 76, 60, 0.15);
-    color: #ff8a7a;
+    color: var(--danger-text);
     padding: 10px;
     border-radius: var(--radius);
     margin-top: 12px;

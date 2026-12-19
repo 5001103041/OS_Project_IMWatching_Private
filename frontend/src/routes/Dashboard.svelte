@@ -3,6 +3,7 @@
   import { Chart, registerables } from 'chart.js';
   import { api } from '../lib/api';
   import { behaviorLabel } from '../lib/format';
+  import { theme } from '../lib/themeStore';
 
   Chart.register(...registerables);
 
@@ -65,6 +66,13 @@
     if (dangerBarChart) dangerBarChart.destroy();
     if (videoDonutChart) videoDonutChart.destroy();
 
+    const isLight = $theme === 'light';
+    const chartBorder = isLight ? '#ffffff' : '#1e2430';
+    const legendColor = isLight ? '#334155' : '#cbd5e1';
+    const gridColor = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.05)';
+    const xTickColor = isLight ? '#475569' : '#9aa3b2';
+    const yTickColor = isLight ? '#0f172a' : '#e6e9ef';
+
     // 1. Donut: Events danger ratio
     const ctx1 = donutCanvas?.getContext('2d');
     if (ctx1) {
@@ -77,7 +85,7 @@
               data: [stats.dangerous, stats.normal],
               backgroundColor: ['#e74c3c', '#2ecc71'],
               borderWidth: 2,
-              borderColor: '#1e2430',
+              borderColor: chartBorder,
               hoverOffset: 4,
             },
           ],
@@ -94,13 +102,13 @@
               position: 'bottom',
               align: 'center',
               labels: {
-                color: '#cbd5e1',
+                color: legendColor,
                 padding: 16,
                 usePointStyle: true,
                 pointStyle: 'circle',
                 boxWidth: 10,
                 boxHeight: 10,
-                font: { size: 12, weight: '500' },
+                font: { size: 12, weight: 500 },
               },
             },
             tooltip: {
@@ -126,7 +134,7 @@
               data: [stats.dangerous_videos, safeVideos],
               backgroundColor: ['#e67e22', '#3498db'],
               borderWidth: 2,
-              borderColor: '#1e2430',
+              borderColor: chartBorder,
               hoverOffset: 4,
             },
           ],
@@ -143,13 +151,13 @@
               position: 'bottom',
               align: 'center',
               labels: {
-                color: '#cbd5e1',
+                color: legendColor,
                 padding: 16,
                 usePointStyle: true,
                 pointStyle: 'circle',
                 boxWidth: 10,
                 boxHeight: 10,
-                font: { size: 12, weight: '500' },
+                font: { size: 12, weight: 500 },
               },
             },
             tooltip: {
@@ -209,17 +217,21 @@
           },
           scales: {
             x: {
-              grid: { color: 'rgba(255, 255, 255, 0.05)' },
-              ticks: { color: '#9aa3b2', precision: 0 }
+              grid: { color: gridColor },
+              ticks: { color: xTickColor, precision: 0 }
             },
             y: {
               grid: { display: false },
-              ticks: { color: '#e6e9ef', font: { size: 12 } }
+              ticks: { color: yTickColor, font: { size: 12 } }
             },
           },
         },
       });
     }
+  }
+
+  $: if ($theme && !loading && donutCanvas) {
+    renderCharts();
   }
 </script>
 
@@ -336,8 +348,8 @@
     color: var(--text-dim);
     font-size: 13px;
   }
-  .kpi.danger .num { color: #ff8a7a; }
-  .kpi.normal .num { color: #6ff0a2; }
+  .kpi.danger .num { color: var(--danger-text); }
+  .kpi.normal .num { color: var(--ok-text); }
 
   .chart-row {
     display: grid;
@@ -418,15 +430,15 @@
     background: linear-gradient(90deg, #e74c3c, #ff5252);
   }
   .text-danger {
-    color: #ff8a7a;
+    color: var(--danger-text);
     font-weight: 600;
   }
   .text-warn {
-    color: #f7c96a;
+    color: var(--warn-text);
     font-weight: 600;
   }
   .text-safe {
-    color: #6ff0a2;
+    color: var(--ok-text);
   }
   .row-danger {
     background: rgba(231, 76, 60, 0.06);

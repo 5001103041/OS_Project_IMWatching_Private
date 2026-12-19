@@ -39,12 +39,22 @@ pub async fn update_config(
     Json(body): Json<UpdateBody>,
 ) -> AppResult<Json<Value>> {
     if let Some(v) = body.vision_model {
-        validate(&state, &v, ai_config::ModelKind::Vision)?;
-        ai_config::set_setting(&state.db, SETTING_VISION_MODEL, &v).await?;
+        let normalized = if ai_config::is_deprecated_model(&v) {
+            ai_config::DEFAULT_GEMINI_MODEL.to_string()
+        } else {
+            v
+        };
+        validate(&state, &normalized, ai_config::ModelKind::Vision)?;
+        ai_config::set_setting(&state.db, SETTING_VISION_MODEL, &normalized).await?;
     }
     if let Some(c) = body.chat_model {
-        validate(&state, &c, ai_config::ModelKind::Chat)?;
-        ai_config::set_setting(&state.db, SETTING_CHAT_MODEL, &c).await?;
+        let normalized = if ai_config::is_deprecated_model(&c) {
+            ai_config::DEFAULT_GEMINI_MODEL.to_string()
+        } else {
+            c
+        };
+        validate(&state, &normalized, ai_config::ModelKind::Chat)?;
+        ai_config::set_setting(&state.db, SETTING_CHAT_MODEL, &normalized).await?;
     }
 
     Ok(Json(json!({ "ok": true })))

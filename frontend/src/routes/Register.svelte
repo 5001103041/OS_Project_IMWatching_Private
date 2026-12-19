@@ -107,7 +107,7 @@
   }
   .error {
     background: rgba(231, 76, 60, 0.15);
-    color: #ff8a7a;
+    color: var(--danger-text);
     padding: 10px;
     border-radius: var(--radius);
     margin-top: 12px;

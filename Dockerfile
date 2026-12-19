@@ -7,7 +7,7 @@
 FROM node:20-alpine AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
-RUN npm install --frozen-lockfile || npm install
+RUN npm ci || npm install
 COPY frontend/ ./
 RUN npm run build
 
@@ -54,10 +54,10 @@ ENV JWT_SECRET=imwatching_default_secret_key_minimum_32_characters_for_prod_and_
 # Create persistent storage directories
 RUN mkdir -p /app/data /app/media
 
-# Copy pre-populated data, media library, and env configuration
+# Copy pre-populated data, media library, and env template (never copy real .env secrets)
 COPY backend/data/ /app/data/
 COPY backend/media/ /app/media/
-COPY backend/.env* /app/
+COPY backend/.env.example /app/.env.example
 
 EXPOSE 8080
 

@@ -20,3 +20,11 @@ Thumbs.db
 filemoitaive.zip/
 GiaoDien/
 
+# Local secrets & demo recording artifacts
+backend/.env
+backend/media/videos/
+auto_demo.mjs
+make_intro_outro.mjs
+demo_video/
+DEMO_SCRIPT.md
+

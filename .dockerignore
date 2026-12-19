@@ -1,7 +1,18 @@
-# Exclude heavy local build caches from Docker build context
+# Exclude heavy local build caches, secrets, and local demo artifacts from Docker context
 backend/target
+backend/.env
+backend/data/*.db-shm
+backend/data/*.db-wal
+backend/media/videos
 frontend/node_modules
 frontend/dist
+frontend/.npm-cache
+demo_video
+auto_demo.mjs
+make_intro_outro.mjs
+DEMO_SCRIPT.md
 .git
+.DS_Store
+Thumbs.db
 *.zip
 *.log

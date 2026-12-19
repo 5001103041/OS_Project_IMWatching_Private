@@ -317,7 +317,7 @@
   }
   .error {
     background: rgba(231, 76, 60, 0.15);
-    color: #ff8a7a;
+    color: var(--danger-text);
     padding: 10px 14px;
     border-radius: var(--radius);
     margin-bottom: 12px;
@@ -346,7 +346,7 @@
     font-size: 14px;
     font-weight: 600;
     color: var(--text-dim);
-    background: #0d131f;
+    background: var(--panel-sub);
     border: none;
     border-bottom: 1px solid var(--border);
     border-radius: var(--radius) var(--radius) 0 0;
@@ -354,8 +354,8 @@
     cursor: pointer;
   }
   .thumb:hover {
-    background: #141b27;
-    color: #38bdf8;
+    background: var(--panel-card);
+    color: var(--accent-blue);
   }
   .meta {
     padding: 12px;
@@ -393,14 +393,14 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    background: rgba(37, 99, 235, 0.16);
+    background: rgba(37, 99, 235, 0.14);
     border-color: rgba(59, 130, 246, 0.45);
-    color: #93c5fd;
+    color: var(--accent-blue);
   }
   .analyze-btn:hover,
   .analyze-btn.open {
-    background: rgba(37, 99, 235, 0.28);
-    border-color: #3b82f6;
+    background: #2563eb;
+    border-color: #2563eb;
     color: #ffffff;
   }
   .analyze-btn .caret {
@@ -416,11 +416,11 @@
     left: 0;
     right: 0;
     z-index: 40;
-    background: #0f172a;
+    background: var(--panel-bg);
     border: 1px solid rgba(59, 130, 246, 0.45);
     border-radius: 10px;
     padding: 10px;
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+    box-shadow: var(--shadow-pop);
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -430,7 +430,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.4px;
-    color: #94a3b8;
+    color: var(--text-muted);
   }
   .fps-presets {
     display: grid;
@@ -443,37 +443,37 @@
     align-items: center;
     gap: 2px;
     padding: 7px 4px;
-    background: #172338;
-    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: var(--panel-deep);
+    border: 1px solid var(--border);
     border-radius: 7px;
-    color: #f1f5f9;
+    color: var(--text-title);
     cursor: pointer;
     white-space: nowrap;
     transition: border-color 0.15s ease, background 0.15s ease;
   }
   .fps-opt:hover {
-    background: rgba(37, 99, 235, 0.24);
+    background: rgba(37, 99, 235, 0.18);
     border-color: #3b82f6;
   }
   .fps-val {
     font-size: 12.5px;
     font-weight: 700;
-    color: #f8fafc;
+    color: var(--text-strong);
   }
   .fps-hint {
     font-size: 10px;
-    color: #94a3b8;
+    color: var(--text-muted);
   }
   .fps-custom {
     display: flex;
     flex-direction: column;
     gap: 5px;
     padding-top: 8px;
-    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    border-top: 1px solid var(--subtle-border);
   }
   .fps-custom-lbl {
     font-size: 11px;
-    color: #cbd5e1;
+    color: var(--text-soft);
     font-weight: 500;
   }
   .fps-custom-row {
@@ -486,10 +486,10 @@
     min-width: 0;
     padding: 5px 8px;
     font-size: 12px;
-    background: #131d31;
-    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: var(--panel-deep);
+    border: 1px solid var(--border);
     border-radius: 6px;
-    color: #f8fafc;
+    color: var(--text-strong);
   }
   .fps-custom-row input:focus {
     outline: none;
@@ -509,13 +509,13 @@
   }
   .fps-err {
     font-size: 11px;
-    color: #ff8a7a;
+    color: var(--danger-text);
     line-height: 1.35;
   }
   .danger-text {
     background: transparent;
     border-color: rgba(231, 76, 60, 0.4);
-    color: #ff8a7a;
+    color: var(--danger-text);
   }
   .danger-text:hover {
     border-color: var(--danger);

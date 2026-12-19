@@ -635,11 +635,11 @@
     color: var(--text-dim);
     flex-shrink: 0;
   }
-  .status-pill.completed { background: rgba(46, 204, 113, 0.18); color: #6ff0a2; }
+  .status-pill.completed { background: rgba(46, 204, 113, 0.18); color: var(--ok-text); }
   .status-pill.analyzing,
   .status-pill.extracting,
-  .status-pill.transcoding { background: rgba(243, 156, 18, 0.18); color: #f7c96a; }
-  .status-pill.failed { background: rgba(231, 76, 60, 0.18); color: #ff8a7a; }
+  .status-pill.transcoding { background: rgba(243, 156, 18, 0.18); color: var(--warn-text); }
+  .status-pill.failed { background: rgba(231, 76, 60, 0.18); color: var(--danger-text); }
 
   /* ═══ Progress bar ═══ */
   .progress-section {
@@ -800,7 +800,7 @@
   }
   :global(.summary-text strong) {
     font-weight: 700;
-    color: #fff;
+    color: var(--text-strong);
   }
 
   /* ═══ Events pane ═══ */
@@ -816,7 +816,7 @@
     font-size: 13px;
   }
   .danger-count {
-    color: #ff8a7a;
+    color: var(--danger-text);
     font-weight: 600;
   }
   .event-list {
@@ -924,16 +924,16 @@
     font-size: 10px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: rgba(99, 179, 237, 0.12);
-    color: #63b3ed;
-    border: 1px solid rgba(99, 179, 237, 0.25);
+    background: rgba(56, 189, 248, 0.12);
+    color: var(--accent-blue);
+    border: 1px solid rgba(56, 189, 248, 0.28);
     white-space: nowrap;
   }
 
   /* Hardware Telemetry Card inside Player */
   .hardware-monitor-card {
-    background: #111827;
-    border: 1px solid #1f2937;
+    background: var(--panel-hw);
+    border: 1px solid var(--panel-hw-border);
     border-radius: 12px;
     padding: 16px;
     margin-top: 16px;
@@ -946,7 +946,7 @@
     gap: 10px;
     margin-bottom: 14px;
     padding-bottom: 10px;
-    border-bottom: 1px solid #1f2937;
+    border-bottom: 1px solid var(--panel-hw-border);
   }
   .hw-title-row {
     display: flex;
@@ -957,11 +957,11 @@
     margin: 0;
     font-size: 15px;
     font-weight: 700;
-    color: #f3f4f6;
+    color: var(--text-title);
   }
   .live-pulse-badge {
     background: rgba(239, 68, 68, 0.15);
-    color: #f87171;
+    color: var(--danger-text);
     border: 1px solid rgba(239, 68, 68, 0.3);
     padding: 2px 8px;
     border-radius: 999px;
@@ -970,7 +970,7 @@
   }
   .idle-pulse-badge {
     background: rgba(16, 185, 129, 0.15);
-    color: #34d399;
+    color: var(--ok-text);
     border: 1px solid rgba(16, 185, 129, 0.3);
     padding: 2px 8px;
     border-radius: 999px;
@@ -978,13 +978,13 @@
     font-weight: 600;
   }
   .phase-badge {
-    background: #1f2937;
-    color: #38bdf8;
+    background: var(--panel-card);
+    color: var(--accent-blue);
     padding: 3px 10px;
     border-radius: 6px;
     font-size: 12px;
     font-weight: 600;
-    border: 1px solid #374151;
+    border: 1px solid var(--border);
   }
   .hw-grid {
     display: grid;
@@ -992,8 +992,8 @@
     gap: 12px;
   }
   .hw-item {
-    background: #0f172a;
-    border: 1px solid #1e293b;
+    background: var(--panel-bg);
+    border: 1px solid var(--nav-border);
     border-radius: 8px;
     padding: 10px 12px;
   }
@@ -1001,22 +1001,22 @@
     display: flex;
     justify-content: space-between;
     font-size: 12px;
-    color: #94a3b8;
+    color: var(--text-muted);
     margin-bottom: 8px;
   }
   .hw-val {
     font-weight: 700;
-    color: #f1f5f9;
+    color: var(--text-title);
   }
   .running-val {
-    color: #f59e0b;
+    color: var(--warn-text);
   }
   .reaped-val {
-    color: #10b981;
+    color: var(--ok-text);
   }
   .meter-track {
     height: 6px;
-    background: #1e293b;
+    background: var(--surface-2);
     border-radius: 999px;
     overflow: hidden;
   }
@@ -1028,24 +1028,24 @@
     display: flex;
     justify-content: space-between;
     font-size: 11px;
-    color: #64748b;
+    color: var(--text-muted);
     margin-top: 4px;
   }
   .hw-sub-row strong {
-    color: #cbd5e1;
+    color: var(--text-soft);
   }
   .hw-desc {
     margin-top: 12px;
     padding-top: 8px;
-    border-top: 1px dashed #1e293b;
+    border-top: 1px dashed var(--border);
     font-size: 12px;
-    color: #94a3b8;
+    color: var(--text-muted);
     line-height: 1.4;
   }
   .hw-loading {
     padding: 18px;
     text-align: center;
-    color: #94a3b8;
+    color: var(--text-muted);
     font-size: 13px;
     font-style: italic;
   }

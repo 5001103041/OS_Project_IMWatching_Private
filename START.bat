@@ -43,7 +43,7 @@ if %errorlevel% neq 0 (
 echo   -^> Node.js/npm: SAN SANG.
 
 REM 4. Kiem tra FFmpeg & ffprobe
-echo [*] Dang kiem tra cong cu FFmpeg...
+echo [*] Dang kiem tra cong cu FFmpeg va ffprobe...
 where ffmpeg >nul 2>nul
 if %errorlevel% neq 0 (
     echo   -^> [CANH BAO] Khong tim thay FFmpeg trong PATH.
@@ -51,7 +51,14 @@ if %errorlevel% neq 0 (
     echo      Hay chay lai INSTALL.bat de tu dong cai FFmpeg.
     echo.
 ) else (
-    echo   -^> FFmpeg: SAN SANG.
+    where ffprobe >nul 2>nul
+    if %errorlevel% neq 0 (
+        echo   -^> [CANH BAO] Khong tim thay ffprobe trong PATH.
+        echo      Hay chay lai INSTALL.bat de tu dong cai day du FFmpeg/ffprobe.
+        echo.
+    ) else (
+        echo   -^> FFmpeg/ffprobe: SAN SANG.
+    )
 )
 
 REM 5. Kiem tra va khoi tao file cau hinh Backend (.env)
@@ -110,11 +117,16 @@ if %errorlevel% equ 0 (
     start "IMWatching - Backend (Port 8080)" /D "%ROOT_DIR%backend" cmd /k cargo run
 )
 
-REM 8. Khoi dong Frontend trong cua so rieng
-echo [*] Dang khoi dong Frontend Web Server tai port 5173...
-start "IMWatching - Frontend (Port 5173)" /D "%ROOT_DIR%frontend" cmd /k npm run dev
+REM 8. Khoi dong Frontend trong cua so rieng (tranh mo trung neu port 5173 da chay)
+powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5173' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
+if %errorlevel% equ 0 (
+    echo [*] Frontend Web Server da dang chay san tai port 5173.
+) else (
+    echo [*] Dang khoi dong Frontend Web Server tai port 5173...
+    start "IMWatching - Frontend (Port 5173)" /D "%ROOT_DIR%frontend" cmd /k npm run dev
+)
 
-REM 9. Cho Backend san sang (port 8080) truoc khi mo trinh duyet de tranh loi proxy ECONNREFUSED
+REM 9. Cho Backend (8080) va Frontend (5173) san sang truoc khi mo trinh duyet
 echo [*] Dang cho Backend san sang tai http://127.0.0.1:8080 ...
 powershell -NoProfile -Command "$deadline = (Get-Date).AddSeconds(180); while ((Get-Date) -lt $deadline) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/api/health' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; Start-Sleep -Seconds 2 }; exit 1"
 if %errorlevel% neq 0 (
@@ -123,10 +135,15 @@ if %errorlevel% neq 0 (
     echo   -^> Backend da san sang!
 )
 
-REM Cho 2 giay de Vite san sang
-timeout /t 2 /nobreak >nul
+echo [*] Dang cho Frontend san sang tai http://localhost:5173 ...
+powershell -NoProfile -Command "$deadline = (Get-Date).AddSeconds(20); while ((Get-Date) -lt $deadline) { try { $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:5173' -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; Start-Sleep -Seconds 1 }; exit 1"
+if %errorlevel% neq 0 (
+    echo   -^> [CANH BAO] Frontend chua phan hoi sau 20 giay. Hay kiem tra cua so Frontend.
+) else (
+    echo   -^> Frontend da san sang!
+)
 
-REM 9. Tu dong mo trinh duyet Web
+REM 10. Tu dong mo trinh duyet Web
 echo [*] Dang tu dong mo trinh duyet web...
 start "" "http://localhost:5173"
 

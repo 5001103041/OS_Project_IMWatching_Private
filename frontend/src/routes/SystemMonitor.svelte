@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte';
   import { Chart, registerables } from 'chart.js';
   import { api } from '../lib/api';
+  import { theme } from '../lib/themeStore';
 
   Chart.register(...registerables);
 
@@ -339,10 +340,11 @@
         if (chosenLane === -1) continue;
 
         const boxY = chartArea.top + 3 + chosenLane * (boxH + laneGap);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        const isLightTheme = document.documentElement.getAttribute('data-theme') === 'light';
+        ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.78)';
         ctx.fillRect(chosenX, boxY, boxW, boxH);
 
-        ctx.fillStyle = b.style.text;
+        ctx.fillStyle = isLightTheme ? '#0f172a' : b.style.text;
         ctx.fillText(b.style.tag, chosenX + 4, boxY + 10);
         laneRight[chosenLane] = chosenX + boxW;
       }
@@ -375,6 +377,7 @@
       return;
     }
 
+    const isLight = $theme === 'light';
     const ctx = streamCanvas.getContext('2d');
     if (!ctx) return;
 
@@ -394,7 +397,7 @@
       {
         label: 'CPU tổng hệ thống (%)',
         data: sysCpuData,
-        borderColor: '#38bdf8',
+        borderColor: isLight ? '#0284c7' : '#38bdf8',
         backgroundColor: 'rgba(56, 189, 248, 0.06)',
         tension: 0.25,
         fill: false,
@@ -433,17 +436,17 @@
           y: {
             min: 0,
             max: 100,
-            grid: { color: 'rgba(255, 255, 255, 0.07)' },
-            ticks: { color: '#94a3b8', callback: (v) => `${v}%` },
+            grid: { color: isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.07)' },
+            ticks: { color: isLight ? '#475569' : '#94a3b8', callback: (v) => `${v}%` },
           },
           x: {
             grid: { display: false },
-            ticks: { color: '#94a3b8', maxTicksLimit: 10 },
+            ticks: { color: isLight ? '#475569' : '#94a3b8', maxTicksLimit: 10 },
           },
         },
         plugins: {
           legend: {
-            labels: { color: '#cbd5e1', font: { size: 12 } },
+            labels: { color: isLight ? '#334155' : '#cbd5e1', font: { size: 12 } },
           },
           tooltip: {
             callbacks: {
@@ -465,6 +468,12 @@
         },
       },
     });
+  }
+
+  $: if ($theme && viewMode === 'engineer' && streamChart) {
+    streamChart.destroy();
+    streamChart = null;
+    updateWaveChart();
   }
 
   function getLatestStageEvent(subStage: string): PhaseEvent | null {
@@ -950,29 +959,29 @@
     gap: 16px;
     margin-bottom: 24px;
     padding-bottom: 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--subtle-border);
   }
 
   .titles h1 {
     font-size: 24px;
     font-weight: 700;
     margin: 0 0 4px 0;
-    color: #f8fafc;
+    color: var(--text-strong);
   }
 
   .subtitle {
     font-size: 14px;
-    color: #94a3b8;
+    color: var(--text-muted);
     margin: 0;
   }
 
   /* Mode Switcher Button Group */
   .mode-switcher {
     display: flex;
-    background: rgba(15, 23, 42, 0.8);
+    background: var(--panel-bg);
     padding: 4px;
     border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border);
   }
 
   .switch-btn {
@@ -980,7 +989,7 @@
     border: none;
     padding: 8px 16px;
     border-radius: 8px;
-    color: #94a3b8;
+    color: var(--text-muted);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
@@ -1002,13 +1011,14 @@
   }
 
   .gauge-card {
-    background: #1e293b;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--panel-card);
+    border: 1px solid var(--subtle-border);
     border-radius: 14px;
     padding: 20px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    box-shadow: var(--shadow-card);
     transition: transform 0.2s ease, border-color 0.2s ease;
   }
 
@@ -1027,7 +1037,7 @@
   .card-top .name {
     font-size: 15px;
     font-weight: 600;
-    color: #e2e8f0;
+    color: var(--text-body);
   }
 
   /* Radial Circle Gauge using CSS Conic Gradient */
@@ -1042,18 +1052,18 @@
     width: 140px;
     height: 140px;
     border-radius: 50%;
-    background: conic-gradient(var(--color) var(--pct), rgba(255, 255, 255, 0.08) 0deg);
+    background: conic-gradient(var(--color) var(--pct), var(--track-bg) 0deg);
     display: flex;
     justify-content: center;
     align-items: center;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
   }
 
   .inner-circle {
     width: 110px;
     height: 110px;
     border-radius: 50%;
-    background: #1e293b;
+    background: var(--panel-card);
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -1063,12 +1073,12 @@
   .inner-circle .val {
     font-size: 24px;
     font-weight: 800;
-    color: #f8fafc;
+    color: var(--text-strong);
   }
 
   .inner-circle .lbl {
     font-size: 11px;
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .card-bot {
@@ -1076,7 +1086,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid var(--subtle-border-2);
     padding-top: 12px;
   }
 
@@ -1087,11 +1097,11 @@
   }
 
   .card-bot .k {
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .card-bot .v {
-    color: #f1f5f9;
+    color: var(--text-title);
     font-weight: 500;
     text-align: right;
   }
@@ -1110,7 +1120,7 @@
     align-items: center;
     gap: 6px;
     background: rgba(34, 197, 94, 0.15);
-    color: #4ade80;
+    color: var(--ok-text);
     padding: 4px 10px;
     border-radius: 20px;
     font-size: 12px;
@@ -1129,13 +1139,13 @@
     font-size: 32px;
     font-weight: 800;
     margin: 10px 0;
-    color: #f8fafc;
+    color: var(--text-strong);
   }
 
   .net-speed-val .unit {
     font-size: 14px;
     font-weight: 500;
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .net-dir {
@@ -1143,14 +1153,14 @@
     flex-direction: column;
     gap: 4px;
     font-size: 12px;
-    color: #cbd5e1;
+    color: var(--text-soft);
     text-align: center;
   }
 
   /* System Summary Banner */
   .system-summary-card {
-    background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-    border: 1px solid rgba(59, 130, 246, 0.25);
+    background: var(--panel-bg);
+    border: 1px solid rgba(59, 130, 246, 0.28);
     border-radius: 14px;
     padding: 24px;
     display: flex;
@@ -1158,6 +1168,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 24px;
+    box-shadow: var(--shadow-card);
   }
 
   .summary-left {
@@ -1168,7 +1179,7 @@
     display: inline-flex;
     align-items: center;
     background: rgba(34, 197, 94, 0.15);
-    color: #22c55e;
+    color: var(--ok-text);
     padding: 6px 12px;
     border-radius: 8px;
     font-size: 13px;
@@ -1179,11 +1190,12 @@
   .summary-left h2 {
     font-size: 20px;
     margin: 0 0 8px 0;
+    color: var(--text-strong);
   }
 
   .summary-left p {
     font-size: 14px;
-    color: #94a3b8;
+    color: var(--text-muted);
     line-height: 1.6;
     margin: 0;
   }
@@ -1192,7 +1204,8 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    background: rgba(0, 0, 0, 0.25);
+    background: var(--panel-card);
+    border: 1px solid var(--subtle-border);
     padding: 16px 20px;
     border-radius: 10px;
     min-width: 280px;
@@ -1205,11 +1218,11 @@
   }
 
   .spec-row .sk {
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .spec-row .sv {
-    color: #f1f5f9;
+    color: var(--text-title);
     font-weight: 600;
   }
 
@@ -1228,8 +1241,8 @@
   }
 
   .tele-item {
-    background: #0f172a;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--panel-bg);
+    border: 1px solid var(--subtle-border);
     border-radius: 10px;
     padding: 12px 16px;
     display: flex;
@@ -1237,12 +1250,13 @@
     justify-content: space-between;
     gap: 6px;
     min-width: 0;
+    box-shadow: var(--shadow-card);
   }
 
   .tele-item .k {
     font-size: 11px;
     font-weight: 600;
-    color: #64748b;
+    color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.5px;
     white-space: nowrap;
@@ -1252,14 +1266,16 @@
     font-size: 14px;
     font-weight: 700;
     line-height: 1.35;
+    color: var(--text-strong);
   }
 
   .tech-card {
-    background: #0f172a;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--panel-bg);
+    border: 1px solid var(--subtle-border);
     border-radius: 12px;
     padding: 20px 22px;
     margin-bottom: 20px;
+    box-shadow: var(--shadow-card);
   }
 
   .card-head {
@@ -1275,12 +1291,12 @@
     font-size: 16px;
     font-weight: 600;
     margin: 0;
-    color: #e2e8f0;
+    color: var(--text-body);
   }
 
   .tag {
-    background: rgba(59, 130, 246, 0.15);
-    color: #60a5fa;
+    background: rgba(59, 130, 246, 0.14);
+    color: var(--accent-blue);
     padding: 5px 10px;
     border-radius: 6px;
     font-size: 11px;
@@ -1314,8 +1330,8 @@
   }
 
   .phase-pill {
-    background: #131d31;
-    border: 1px solid rgba(148, 163, 184, 0.14);
+    background: var(--panel-deep);
+    border: 1px solid var(--border);
     border-radius: 10px;
     padding: 12px 13px;
     display: flex;
@@ -1332,14 +1348,14 @@
   }
 
   .phase-pill.completed {
-    background: rgba(34, 197, 94, 0.08);
+    background: rgba(34, 197, 94, 0.1);
     border-color: rgba(34, 197, 94, 0.35);
   }
 
   .phase-pill.skipped {
-    background: rgba(148, 163, 184, 0.06);
+    background: rgba(148, 163, 184, 0.08);
     border-style: dashed;
-    border-color: rgba(148, 163, 184, 0.3);
+    border-color: rgba(148, 163, 184, 0.38);
   }
 
   .phase-pill.failed {
@@ -1358,38 +1374,38 @@
     font-family: monospace;
     font-size: 11px;
     font-weight: 700;
-    color: #38bdf8;
+    color: var(--accent-blue);
     white-space: nowrap;
   }
 
   .phase-pill.active .pill-code {
-    color: #fb923c;
+    color: #ea580c;
   }
 
   .phase-pill.completed .pill-code {
-    color: #4ade80;
+    color: var(--ok-text);
   }
 
   .pill-state {
     font-size: 10px;
     font-weight: 600;
-    color: #94a3b8;
+    color: var(--text-muted);
     white-space: nowrap;
     flex-shrink: 0;
   }
 
   .phase-pill.active .pill-state {
-    color: #fdba74;
+    color: #ea580c;
   }
 
   .phase-pill.completed .pill-state {
-    color: #86efac;
+    color: var(--ok-text);
   }
 
   .pill-title {
     font-size: 12.5px;
     font-weight: 600;
-    color: #e2e8f0;
+    color: var(--text-body);
     line-height: 1.35;
     min-height: 34px;
   }
@@ -1400,9 +1416,9 @@
     gap: 5px;
     margin-top: auto;
     padding-top: 8px;
-    border-top: 1px solid rgba(148, 163, 184, 0.12);
+    border-top: 1px solid var(--subtle-border);
     font-size: 11.5px;
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .pill-metric {
@@ -1414,11 +1430,11 @@
   }
 
   .pill-k {
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .pill-v {
-    color: #e2e8f0;
+    color: var(--text-body);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -1426,18 +1442,18 @@
   }
 
   .pill-cpu {
-    color: #fb923c;
+    color: #ea580c;
     font-weight: 600;
   }
 
   .pill-empty {
-    color: #64748b;
+    color: var(--text-muted);
     font-weight: 400;
   }
 
   .wave-sub code {
-    background: rgba(30, 41, 59, 0.9);
-    color: #7dd3fc;
+    background: var(--surface-2);
+    color: var(--accent-blue);
     padding: 1px 5px;
     border-radius: 4px;
     font-size: 11px;
@@ -1450,12 +1466,12 @@
   .wave-sub {
     display: block;
     font-size: 12px;
-    color: #94a3b8;
+    color: var(--text-muted);
     margin-top: 4px;
   }
 
   .wave-sub strong {
-    color: #fb923c;
+    color: #ea580c;
   }
 
   .chart-controls {
@@ -1468,7 +1484,7 @@
   .cpu-pill {
     display: inline-block;
     background: rgba(249, 115, 22, 0.16);
-    color: #fb923c;
+    color: #ea580c;
     padding: 2px 6px;
     border-radius: 4px;
     font-family: monospace;
@@ -1503,8 +1519,8 @@
   .tech-table th {
     text-align: left;
     padding: 10px 10px;
-    color: #64748b;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--subtle-border);
     font-size: 12px;
     text-transform: uppercase;
     white-space: nowrap;
@@ -1512,23 +1528,25 @@
 
   .tech-table td {
     padding: 10px 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid var(--subtle-border-2);
     white-space: nowrap;
+    color: var(--text-body);
   }
 
   .pid-badge {
-    background: #1e293b;
-    color: #94a3b8;
+    background: var(--panel-card);
+    color: var(--text-muted);
     padding: 2px 6px;
     border-radius: 4px;
     font-family: monospace;
     font-size: 12px;
     white-space: nowrap;
+    border: 1px solid var(--subtle-border);
   }
 
   .pid-badge.running {
     background: rgba(34, 197, 94, 0.2);
-    color: #4ade80;
+    color: var(--ok-text);
   }
 
   .status-badge {
@@ -1542,13 +1560,13 @@
   }
 
   .status-badge.reaped {
-    background: rgba(148, 163, 184, 0.15);
-    color: #cbd5e1;
+    background: rgba(148, 163, 184, 0.18);
+    color: var(--text-soft);
   }
 
   .status-badge.running {
     background: rgba(34, 197, 94, 0.2);
-    color: #22c55e;
+    color: var(--ok-text);
   }
 
   /* Scheduler card */
@@ -1563,22 +1581,23 @@
     justify-content: space-between;
     gap: 12px;
     font-size: 13px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--subtle-border-2);
     padding-bottom: 8px;
   }
 
   .sched-metric .sk {
-    color: #94a3b8;
+    color: var(--text-muted);
     flex-shrink: 0;
   }
 
   .sched-metric .sv {
     text-align: right;
+    color: var(--text-body);
   }
 
   .code-font {
     font-family: monospace;
-    color: #38bdf8;
+    color: var(--accent-blue);
     font-size: 12px;
     text-align: right;
   }
@@ -1586,16 +1605,16 @@
   /* System Call Inspector */
   .syscall-box {
     margin-top: 8px;
-    background: rgba(0, 0, 0, 0.3);
+    background: var(--panel-card);
     padding: 14px;
     border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--subtle-border);
   }
 
   .syscall-box h4 {
     margin: 0 0 10px 0;
     font-size: 13px;
-    color: #e2e8f0;
+    color: var(--text-body);
   }
 
   .syscall-list {
@@ -1613,27 +1632,27 @@
   }
 
   .sc-op {
-    color: #94a3b8;
+    color: var(--text-muted);
   }
 
   .sc-fn {
     font-family: monospace;
-    color: #f59e0b;
+    color: var(--warn-text);
     text-align: right;
   }
 
   /* Helper text colors */
   .green-text {
-    color: #22c55e !important;
+    color: var(--ok-text) !important;
   }
   .yellow {
-    color: #eab308 !important;
+    color: var(--warn-text) !important;
   }
   .cyan {
-    color: #38bdf8 !important;
+    color: var(--accent-blue) !important;
   }
   .highlight {
-    color: #3b82f6 !important;
+    color: #2563eb !important;
   }
 
   .animate-fade {
@@ -1656,12 +1675,12 @@
     padding: 30px;
     text-align: center;
     border-radius: 12px;
-    background: #1e293b;
+    background: var(--panel-card);
     margin: 20px 0;
   }
 
   .error-box {
-    color: #f87171;
+    color: var(--danger-text);
     border: 1px solid rgba(239, 68, 68, 0.3);
   }
 </style>

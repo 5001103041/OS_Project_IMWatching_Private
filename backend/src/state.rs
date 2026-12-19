@@ -64,7 +64,10 @@ impl Config {
             .unwrap_or(false);
         let ai_base_url = env::var("AI_BASE_URL").unwrap_or_default();
         let ai_api_key = env::var("AI_API_KEY").unwrap_or_default();
-        let ai_model = env::var("AI_MODEL").unwrap_or_else(|_| "gemini-3.8-flash".to_string());
+        let ai_model = match env::var("AI_MODEL") {
+            Ok(v) if !v.trim().is_empty() => v,
+            _ => "gemini-3.5-flash-lite".to_string(),
+        };
         let ai_timeout_secs = env::var("AI_TIMEOUT_SECS")
             .unwrap_or_else(|_| "60".to_string())
             .parse()

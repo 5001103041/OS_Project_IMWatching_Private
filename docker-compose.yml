@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   imwatching:
     build:
@@ -12,14 +10,16 @@ services:
     environment:
       - PORT=8080
       - DATABASE_URL=sqlite:///app/data/imwatching.db?mode=rwc
-      - JWT_SECRET=change-me-to-a-random-secret-at-least-32-chars-long
+      - JWT_SECRET=${JWT_SECRET:-change-me-to-a-random-secret-at-least-32-chars-long}
       - MEDIA_DIR=/app/media
-      - AI_ENABLED=true
-      - AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+      - AI_ENABLED=${AI_ENABLED:-false}
+      - AI_BASE_URL=${AI_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai}
       - AI_API_KEY=${AI_API_KEY:-}
-      - AI_MODEL=gemini-3.8-flash
-      - COMMANDCODE_BASE_URL=https://api.commandcode.ai/provider/v1
-      - COMMANDCODE_API_KEY=${COMMANDCODE_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-gemini-3.5-flash-lite}
+      - CHAT_ENABLED=${CHAT_ENABLED:-true}
+      - CHAT_BASE_URL=${CHAT_BASE_URL:-}
+      - CHAT_API_KEY=${CHAT_API_KEY:-}
+      - CHAT_MODEL=${CHAT_MODEL:-gemini-3.5-flash-lite}
     volumes:
       - imwatching_data:/app/data
       - imwatching_media:/app/media

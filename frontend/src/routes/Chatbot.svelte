@@ -148,7 +148,7 @@
   }
   :global(.msg strong) {
     font-weight: 700;
-    color: #fff;
+    color: var(--text-strong);
   }
   .input-row {
     display: flex;

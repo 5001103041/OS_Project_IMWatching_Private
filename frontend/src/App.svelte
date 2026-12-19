@@ -223,8 +223,8 @@
     align-items: center;
     justify-content: space-between;
     padding: 10px 20px;
-    background: #0f172a;
-    border-bottom: 1px solid #1e293b;
+    background: var(--nav-bg);
+    border-bottom: 1px solid var(--nav-border);
     z-index: 40;
   }
 
@@ -243,8 +243,8 @@
     gap: 5px;
     width: 38px;
     height: 38px;
-    background: #1e293b;
-    border: 1px solid #334155;
+    background: var(--panel-card);
+    border: 1px solid var(--border);
     border-radius: 8px;
     cursor: pointer;
     padding: 0;
@@ -252,15 +252,15 @@
   }
 
   .hamburger-btn:hover {
-    background: #334155;
-    border-color: #64748b;
+    background: var(--hover-bg);
+    border-color: var(--text-muted);
   }
 
   .hamburger-btn .bar {
     display: block;
     width: 20px;
     height: 2px;
-    background-color: #f1f5f9;
+    background-color: var(--text-title);
     border-radius: 2px;
     transition: all 0.2s ease;
   }
@@ -268,7 +268,7 @@
   .brand-link {
     font-weight: 800;
     font-size: 19px;
-    color: #38bdf8;
+    color: var(--accent-blue);
     background: transparent;
     border: none;
     cursor: pointer;
@@ -277,14 +277,16 @@
   }
 
   .brand-link:hover {
-    color: #7dd3fc;
+    color: #0ea5e9;
+    background: transparent;
+    box-shadow: none;
   }
 
   .current-section-name {
     font-size: 14px;
-    color: #94a3b8;
+    color: var(--text-muted);
     padding-left: 12px;
-    border-left: 1px solid #334155;
+    border-left: 1px solid var(--border);
   }
 
   .userbox {
@@ -294,14 +296,14 @@
   }
 
   .user-email {
-    color: #94a3b8;
+    color: var(--text-muted);
     font-size: 13px;
   }
 
   button.ghost {
     background: transparent;
-    border: 1px solid #334155;
-    color: #cbd5e1;
+    border: 1px solid var(--border);
+    color: var(--text-soft);
     padding: 6px 14px;
     border-radius: 6px;
     cursor: pointer;
@@ -310,16 +312,16 @@
   }
 
   button.ghost:hover {
-    border-color: #64748b;
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--text-muted);
+    color: var(--text-strong);
+    background: var(--hover-bg);
   }
 
   /* Backdrop Overlay */
   .drawer-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.65);
+    background: rgba(0, 0, 0, 0.55);
     backdrop-filter: blur(2px);
     z-index: 90;
     animation: fadeIn 0.2s ease;
@@ -342,9 +344,9 @@
     bottom: 0;
     width: 280px;
     max-width: 85vw;
-    background: #0f172a;
-    border-right: 1px solid #1e293b;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
+    background: var(--nav-bg);
+    border-right: 1px solid var(--nav-border);
+    box-shadow: var(--shadow-pop);
     z-index: 100;
     transform: translateX(-100%);
     transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
@@ -367,14 +369,14 @@
   .drawer-brand {
     font-size: 20px;
     font-weight: 800;
-    color: #38bdf8;
+    color: var(--accent-blue);
     letter-spacing: 0.5px;
   }
 
   .drawer-close-btn {
-    background: #1e293b;
-    border: 1px solid #334155;
-    color: #94a3b8;
+    background: var(--panel-card);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
     border-radius: 6px;
     padding: 5px 12px;
     font-size: 12px;
@@ -383,13 +385,13 @@
   }
 
   .drawer-close-btn:hover {
-    color: #ffffff;
-    background: #334155;
+    color: var(--text-strong);
+    background: var(--hover-bg);
   }
 
   .drawer-divider {
     height: 1px;
-    background: #1e293b;
+    background: var(--nav-border);
     margin-bottom: 16px;
   }
 
@@ -403,11 +405,12 @@
 
   .drawer-nav button {
     text-align: left;
+    justify-content: flex-start;
     padding: 12px 16px;
     border-radius: 8px;
     background: transparent;
     border: 1px solid transparent;
-    color: #94a3b8;
+    color: var(--text-muted);
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
@@ -415,8 +418,8 @@
   }
 
   .drawer-nav button:hover {
-    color: #f1f5f9;
-    background: #1e293b;
+    color: var(--text-title);
+    background: var(--panel-card);
   }
 
   .drawer-nav button.active {
@@ -428,7 +431,7 @@
 
   .drawer-footer {
     padding-top: 16px;
-    border-top: 1px solid #1e293b;
+    border-top: 1px solid var(--nav-border);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -442,21 +445,21 @@
 
   .drawer-user-label {
     font-size: 11px;
-    color: #64748b;
+    color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }
 
   .drawer-user-email {
     font-size: 13px;
-    color: #cbd5e1;
+    color: var(--text-soft);
     word-break: break-all;
   }
 
   .drawer-logout-btn {
-    background: #1e293b;
-    border: 1px solid #334155;
-    color: #ff8a7a;
+    background: var(--panel-card);
+    border: 1px solid var(--border);
+    color: var(--danger-text);
     padding: 9px 14px;
     border-radius: 8px;
     font-size: 13px;
@@ -469,7 +472,7 @@
   .drawer-logout-btn:hover {
     background: rgba(231, 76, 60, 0.15);
     border-color: #ef4444;
-    color: #ffffff;
+    color: var(--danger-text);
   }
 
   .content {

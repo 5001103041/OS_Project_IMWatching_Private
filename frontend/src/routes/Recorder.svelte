@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, tick } from 'svelte';
   import { api } from '../lib/api';
   import UploadHardwareAdvisor from '../lib/UploadHardwareAdvisor.svelte';
 
@@ -71,6 +71,7 @@
         video: { width: 1280, height: 720 },
         audio: false,
       });
+      await tick();
       if (videoElement) {
         videoElement.srcObject = stream;
         await videoElement.play();
@@ -386,27 +387,27 @@
   .page-header h1 {
     font-size: 1.6rem;
     margin: 0 0 4px 0;
-    color: #f1f5f9;
+    color: var(--text-title);
   }
 
   .sub {
-    color: #8b9bb4;
+    color: var(--text-muted);
     margin: 0;
     font-size: 0.9rem;
   }
 
   .mode-tabs {
     display: flex;
-    background: #141b27;
+    background: var(--panel-sub);
     padding: 4px;
     border-radius: 10px;
-    border: 1px solid #233149;
+    border: 1px solid var(--border);
   }
 
   .tab-btn {
     background: transparent;
     border: none;
-    color: #8b9bb4;
+    color: var(--text-muted);
     padding: 8px 16px;
     border-radius: 8px;
     font-size: 0.88rem;
@@ -416,7 +417,7 @@
   }
 
   .tab-btn:hover {
-    color: #e2e8f0;
+    color: var(--text-body);
   }
 
   .tab-btn.active {
@@ -428,7 +429,7 @@
 
   .error-msg {
     background: rgba(231, 76, 60, 0.15);
-    color: #ff8a7a;
+    color: var(--danger-text);
     padding: 12px 16px;
     border-radius: 8px;
     margin-bottom: 16px;
@@ -437,8 +438,8 @@
 
   /* Dropzone */
   .dropzone {
-    border: 2px dashed #2a3a55;
-    background: #141b27;
+    border: 2px dashed var(--border);
+    background: var(--panel-sub);
     border-radius: 14px;
     padding: 60px 24px;
     text-align: center;
@@ -450,28 +451,28 @@
 
   .dropzone:hover,
   .dropzone.dragging {
-    border-color: #38bdf8;
-    background: rgba(56, 189, 248, 0.05);
+    border-color: var(--accent-blue);
+    background: rgba(56, 189, 248, 0.06);
     transform: translateY(-2px);
   }
 
   .drop-title {
     margin: 0 0 8px 0;
-    color: #f1f5f9;
+    color: var(--text-title);
     font-size: 1.15rem;
     font-weight: 600;
   }
 
   .dz-sub {
-    color: #64748b;
+    color: var(--text-muted);
     font-size: 0.85rem;
     margin: 0 0 18px 0;
   }
 
   .browse-btn {
-    background: #1e293b;
-    color: #38bdf8;
-    border: 1px solid #334155;
+    background: var(--panel-card);
+    color: var(--accent-blue);
+    border: 1px solid var(--border);
     padding: 9px 20px;
     border-radius: 8px;
     font-size: 0.88rem;
@@ -480,7 +481,7 @@
   }
 
   .browse-btn:hover {
-    background: #334155;
+    background: var(--hover-bg);
   }
 
   /* Camera Stage */
@@ -573,8 +574,8 @@
   }
 
   .preview-card {
-    background: #141b27;
-    border: 1px solid #233149;
+    background: var(--panel-sub);
+    border: 1px solid var(--border);
     border-radius: 12px;
     padding: 16px;
     margin-bottom: 20px;
@@ -582,7 +583,7 @@
 
   .preview-card h4 {
     margin: 0;
-    color: #f1f5f9;
+    color: var(--text-title);
   }
 
   .preview-header {
@@ -595,8 +596,8 @@
   }
 
   .download-local-btn {
-    background: #1e293b;
-    color: #38bdf8;
+    background: var(--panel-card);
+    color: var(--accent-blue);
     border: 1px solid rgba(56, 189, 248, 0.35);
     padding: 6px 12px;
     border-radius: 6px;
@@ -613,24 +614,24 @@
   .ram-notice {
     background: rgba(56, 189, 248, 0.08);
     border: 1px solid rgba(56, 189, 248, 0.25);
-    border-left: 3px solid #38bdf8;
+    border-left: 3px solid var(--accent-blue);
     border-radius: 6px;
     padding: 10px 12px;
     margin-bottom: 12px;
     font-size: 0.82rem;
-    color: #cbd5e1;
+    color: var(--text-soft);
     line-height: 1.45;
   }
 
   .ram-notice strong {
-    color: #7dd3fc;
+    color: var(--accent-blue);
   }
 
   .ram-notice code {
-    background: rgba(15, 23, 42, 0.7);
+    background: var(--surface-2);
     padding: 1px 5px;
     border-radius: 4px;
-    color: #93c5fd;
+    color: var(--accent-blue);
     font-size: 0.78rem;
   }
 

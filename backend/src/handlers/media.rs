@@ -142,10 +142,20 @@ pub async fn serve_frame(
         return Err(AppError::NotFound);
     }
 
-    // Map index -> storage path. Support "frame_00042" or plain number.
+    // Map index -> storage path. Reject any path separators or traversal segments.
     let rel = if let Ok(n) = index.parse::<u32>() {
         format!("videos/{}/frames/frame_{:05}.jpg", video_id, n)
     } else {
+        if index.is_empty()
+            || index.contains('/')
+            || index.contains('\\')
+            || index.contains("..")
+            || video_id.contains('/')
+            || video_id.contains('\\')
+            || video_id.contains("..")
+        {
+            return Err(AppError::Forbidden);
+        }
         format!("videos/{}/frames/{}", video_id, index)
     };
 
@@ -162,10 +172,32 @@ pub async fn serve_frame(
 }
 
 fn resolve_safe(state: &AppState, rel: &str) -> AppResult<std::path::PathBuf> {
-    let abs = state.config.media_dir.join(rel);
-    // Defense-in-depth against path traversal.
+    use std::path::Component;
+
+    let rel_path = std::path::Path::new(rel);
+    if rel_path.is_absolute()
+        || rel_path.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    let abs = state.config.media_dir.join(rel_path);
+    // Defense-in-depth against path traversal (including symlinks when present).
     if !abs.starts_with(&state.config.media_dir) {
         return Err(AppError::Forbidden);
+    }
+    if let (Ok(canon_base), Ok(canon_abs)) = (
+        std::fs::canonicalize(&state.config.media_dir),
+        std::fs::canonicalize(&abs),
+    ) {
+        if !canon_abs.starts_with(&canon_base) {
+            return Err(AppError::Forbidden);
+        }
     }
     Ok(abs)
 }
